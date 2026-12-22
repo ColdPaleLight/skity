@@ -7,8 +7,45 @@
 #include "src/render/hw/draw/fragment/wgsl_solid_color.hpp"
 #include "src/render/hw/draw/step/color_step.hpp"
 #include "src/render/hw/draw/wgx_utils.hpp"
+#include "src/render/hw/hw_layer.hpp"
 
 namespace skity {
+
+HWBatchTypeId HWImageRectBatch::TypeId() {
+  static const char kTag = 0;
+  return &kTag;
+}
+
+void HWImageRectBatch::Submit(HWLayer* layer, const ImageRectBatchItem& item,
+                              const Rect& raw_layer_bounds, const Paint& paint,
+                              const HWBlendPlan& plan, uint32_t sample_count,
+                              bool write_depth, bool requires_non_overlapping) {
+  if (layer == nullptr || !item.texture || !item.sampler) {
+    return;
+  }
+
+  HWBatchSubmitDesc desc{};
+  desc.raw_layer_bounds = raw_layer_bounds;
+  desc.scissor_check_bounds = raw_layer_bounds;
+  desc.blend_plan = plan;
+  desc.sample_count = sample_count;
+  desc.material_sub_key = ComputeMaterialSubKey(item.sampler_desc, paint);
+  desc.write_depth = write_depth;
+  desc.requires_non_overlapping = requires_non_overlapping;
+  desc.can_merge = true;
+
+  ImageRectBatchItem depth_item = item;
+  layer->SubmitBatch<HWImageRectBatch>(
+      desc,
+      [&](HWImageRectBatch* batch, uint32_t raw_depth) {
+        depth_item.raw_depth = raw_depth;
+        return batch->TryAppend(depth_item, paint);
+      },
+      [&](ArenaAllocator* arena, const HWBatchKey& key, uint32_t raw_depth) {
+        depth_item.raw_depth = raw_depth;
+        return arena->Make<HWImageRectBatch>(key, paint, depth_item);
+      });
+}
 
 uint64_t HWImageRectBatch::ComputeMaterialSubKey(
     const GPUSamplerDescriptor& sampler_desc, const Paint& paint) {
@@ -41,8 +78,12 @@ HWImageRectBatch::HWImageRectBatch(const HWBatchKey& key, const Paint& paint,
   SetBatchInstanceCount(1);
 }
 
-bool HWImageRectBatch::TryAppend(const ImageRectBatchItem& item) {
+bool HWImageRectBatch::TryAppend(const ImageRectBatchItem& item,
+                                 const Paint& paint) {
   if (!item.texture) {
+    return false;
+  }
+  if (paint_.GetColorFilter() != paint.GetColorFilter()) {
     return false;
   }
   if (sampler_desc_.mag_filter != item.sampler_desc.mag_filter ||

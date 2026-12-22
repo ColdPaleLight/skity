@@ -277,7 +277,7 @@ TEST(TransformedMaskGlyphRunTest, EnforcesNonOverlappingDrawConstraint) {
   const auto quads = MakeGlyphRects();
   const Paint paint;
   HWBatchKey key{};
-  key.type = HWBatchType::kText;
+  key.type_id = HWTextBatch::TypeId();
   key.requires_non_overlapping = true;
   key.ComputeHash();
 

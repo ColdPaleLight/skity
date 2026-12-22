@@ -14,19 +14,28 @@
 
 namespace skity {
 
-enum class HWBatchType : uint8_t {
-  kRect = 0,
-  kRRect,
-  kText,
-  kCoveragePath,
-  kImageRect,
+using HWBatchTypeId = const void*;
+
+inline uint64_t HashPointerKey(const void* ptr) {
+  return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ptr));
+}
+
+struct HWBatchSubmitDesc {
+  Rect raw_layer_bounds = Rect::MakeEmpty();
+  Rect scissor_check_bounds = Rect::MakeEmpty();
+  HWBlendPlan blend_plan = {};
+  uint32_t sample_count = 1;
+  uint64_t material_sub_key = 0;
+  bool write_depth = false;
+  bool requires_non_overlapping = false;
+  bool can_merge = true;
 };
 
 struct HWBatchKey {
-  HWBatchType type = HWBatchType::kRect;
+  HWBatchTypeId type_id = nullptr;
   bool write_depth = false;
   bool requires_non_overlapping = false;
-  uint8_t reserved = 0;
+  uint16_t reserved = 0;
   uint32_t clip_epoch = 0;
   uint32_t sample_count = 1;
   Rect scissor = Rect::MakeEmpty();
@@ -50,12 +59,12 @@ struct HWBatchKey {
 
   void ComputeHash() {
     uint64_t h = 0;
-    const uint64_t header =
-        static_cast<uint64_t>(type) |
-        (static_cast<uint64_t>(write_depth ? 1u : 0u) << 8) |
-        (static_cast<uint64_t>(requires_non_overlapping ? 1u : 0u) << 9) |
+    h = MixHash(h, HashPointerKey(type_id));
+    const uint64_t flags_and_epoch =
+        static_cast<uint64_t>(write_depth ? 1u : 0u) |
+        (static_cast<uint64_t>(requires_non_overlapping ? 1u : 0u) << 1) |
         (static_cast<uint64_t>(clip_epoch) << 32);
-    h = MixHash(h, header);
+    h = MixHash(h, flags_and_epoch);
     h = MixHash(h, static_cast<uint64_t>(sample_count));
     h = MixHash(h, FloatBits(scissor.Left()) | (FloatBits(scissor.Top()) << 32));
     h = MixHash(h,
@@ -74,7 +83,7 @@ struct HWBatchKey {
   }
 
   bool operator==(const HWBatchKey& other) const {
-    return fast_hash == other.fast_hash && type == other.type &&
+    return fast_hash == other.fast_hash && type_id == other.type_id &&
            write_depth == other.write_depth &&
            requires_non_overlapping == other.requires_non_overlapping &&
            clip_epoch == other.clip_epoch &&
@@ -85,10 +94,6 @@ struct HWBatchKey {
 
   bool operator!=(const HWBatchKey& other) const { return !(*this == other); }
 };
-
-inline uint64_t HashPointerKey(const void* ptr) {
-  return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ptr));
-}
 
 }  // namespace skity
 

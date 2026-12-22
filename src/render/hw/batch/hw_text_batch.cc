@@ -11,6 +11,7 @@
 #include "src/logging.hpp"
 #include "src/render/hw/draw/step/color_step.hpp"
 #include "src/render/hw/draw/wgx_utils.hpp"
+#include "src/render/hw/hw_layer.hpp"
 
 namespace skity {
 namespace {
@@ -115,6 +116,49 @@ void HashMatrix(uint64_t& h, const Matrix& m) {
 }
 
 }  // namespace
+
+HWBatchTypeId HWTextBatch::TypeId() {
+  static const char kTag = 0;
+  return &kTag;
+}
+
+void HWTextBatch::Submit(HWLayer* layer, const TextBatchItem& item,
+                         const Rect& raw_layer_bounds, const HWBlendPlan& plan,
+                         uint32_t sample_count, bool requires_non_overlapping) {
+  if (layer == nullptr || !item.quads || item.quads->empty() || !item.paint) {
+    return;
+  }
+
+  const Matrix normalized_transform =
+      ResolveNormalizedTransform(item.draw_transform, *item.paint);
+  const std::shared_ptr<GPUSampler> incoming_sampler =
+      item.sampler ? *item.sampler : nullptr;
+  const bool color_atlas = IsColorAtlas(item.effect);
+
+  HWBatchSubmitDesc desc{};
+  desc.raw_layer_bounds = raw_layer_bounds;
+  desc.scissor_check_bounds = raw_layer_bounds;
+  desc.blend_plan = plan;
+  desc.sample_count = sample_count;
+  desc.material_sub_key =
+      ComputeMaterialSubKey(normalized_transform, item.effect, incoming_sampler,
+                            item.layer_to_local, *item.paint);
+  desc.write_depth = false;
+  desc.requires_non_overlapping = requires_non_overlapping;
+  desc.can_merge = color_atlas || !item.paint->GetShader();
+
+  TextBatchItem depth_item = item;
+  layer->SubmitBatch<HWTextBatch>(
+      desc,
+      [&](HWTextBatch* batch, uint32_t raw_depth) {
+        depth_item.raw_depth = raw_depth;
+        return batch->TryAppend(depth_item);
+      },
+      [&](ArenaAllocator* arena, const HWBatchKey& key, uint32_t raw_depth) {
+        depth_item.raw_depth = raw_depth;
+        return arena->Make<HWTextBatch>(key, depth_item);
+      });
+}
 
 Matrix HWTextBatch::ResolveNormalizedTransform(const Matrix& draw_transform,
                                                const Paint& paint) {

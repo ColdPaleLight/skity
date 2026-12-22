@@ -9,6 +9,7 @@
 #include <optional>
 #include <skity/geometry/rect.hpp>
 #include <skity/graphic/paint.hpp>
+#include <type_traits>
 #include <vector>
 
 #include "skity/graphic/image.hpp"
@@ -24,9 +25,6 @@ namespace skity {
 
 class GPUDevice;
 class GPUContext;
-class CoverageAARenderer;
-struct ImageRectBatchItem;
-struct TextBatchItem;
 
 enum class LayerRTOrigin {
   kTopLeft,
@@ -56,26 +54,52 @@ class HWLayer : public HWDraw {
   HWLayerState* GetState();
 
   void AddDraw(HWDraw* draw);
-  void SubmitRect(const Matrix& transform, const Rect& rect,
-                  const Rect& raw_layer_bounds, const Paint& paint,
-                  const HWBlendPlan& plan, uint32_t sample_count,
-                  bool is_pixel_aligned, bool requires_non_overlapping);
-  void SubmitRRect(const Matrix& transform, const RRect& rrect,
-                   const Rect& raw_layer_bounds, const Paint& paint,
-                   const HWBlendPlan& plan, uint32_t sample_count);
-  void SubmitImageRect(const ImageRectBatchItem& item,
-                       const Rect& raw_layer_bounds, const Paint& paint,
-                       const HWBlendPlan& plan, uint32_t sample_count,
-                       bool write_depth, bool requires_non_overlapping);
-  void SubmitText(const TextBatchItem& item, const Rect& raw_layer_bounds,
-                  const HWBlendPlan& plan, uint32_t sample_count,
-                  bool requires_non_overlapping);
-  void SubmitCoveragePath(const Matrix& local_to_physical,
-                          const Matrix& physical_to_layer, Path path,
-                          const Paint& paint, const Rect& raw_layer_bounds,
-                          const HWBlendPlan& plan, uint32_t sample_count,
-                          bool enable_conflation_correction,
-                          CoverageAARenderer* renderer);
+
+  template <typename BatchT, typename AppendFn, typename FactoryFn>
+  void SubmitBatch(const HWBatchSubmitDesc& desc, AppendFn&& try_append,
+                   FactoryFn&& make_batch) {
+    static_assert(std::is_base_of_v<HWBatch, BatchT>,
+                  "BatchT must derive from HWBatch");
+    Rect effective_scissor;
+    ItemBounds bounds;
+    uint32_t raw_depth = 0;
+    if (!PrepareSubmission(desc.raw_layer_bounds, desc.scissor_check_bounds,
+                           desc.blend_plan.dst_read_strategy,
+                           /*allow_scissor_promotion=*/true, &effective_scissor,
+                           &bounds, &raw_depth)) {
+      return;
+    }
+
+    auto* pass = draw_passes_.back();
+    const bool allow_merge =
+        enable_merging_draw_call_ &&
+        desc.blend_plan.dst_read_strategy != DstReadStrategy::kTextureCopy &&
+        desc.can_merge;
+
+    HWBatchKey key{};
+    key.type_id = BatchT::TypeId();
+    key.write_depth = desc.write_depth;
+    key.requires_non_overlapping = desc.requires_non_overlapping;
+    key.clip_epoch = pass->batch_manager.ClipEpoch();
+    key.sample_count = desc.sample_count;
+    key.scissor = effective_scissor;
+    key.blend_plan = desc.blend_plan;
+    key.material_sub_key = desc.material_sub_key;
+    key.ComputeHash();
+
+    pass->batch_manager.Submit<BatchT>(
+        pass->draw_ops, allow_merge, key, bounds,
+        [&](BatchT* batch) { return try_append(batch, raw_depth); },
+        [&]() {
+          BatchT* batch = make_batch(arena_allocator_, key, raw_depth);
+          if (batch != nullptr) {
+            InitNewBatch(batch, effective_scissor, desc.blend_plan,
+                         desc.sample_count, raw_depth,
+                         desc.requires_non_overlapping);
+          }
+          return batch;
+        });
+  }
 
   void AddClip(HWDraw* draw);
 
@@ -196,7 +220,8 @@ class HWLayer : public HWDraw {
 
   bool PrepareSubmission(const Rect& raw_layer_bounds,
                          const Rect& scissor_check_bounds,
-                         DstReadStrategy dst_read_strategy, Rect* out_scissor,
+                         DstReadStrategy dst_read_strategy,
+                         bool allow_scissor_promotion, Rect* out_scissor,
                          ItemBounds* out_bounds, uint32_t* out_raw_depth);
 
   void InitNewBatch(HWBatch* batch, const Rect& effective_scissor,

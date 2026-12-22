@@ -82,7 +82,7 @@ TEST(HWTextDrawTest, FillAndStrokeMergePreservingInstanceColors) {
                                    context.device()->GetCaps(), true);
     ASSERT_TRUE(plan.has_value());
     HWBatchKey key{};
-    key.type = HWBatchType::kText;
+    key.type_id = HWTextBatch::TypeId();
     key.scissor = Rect::MakeWH(32.f, 32.f);
     key.blend_plan = *plan;
     key.ComputeHash();

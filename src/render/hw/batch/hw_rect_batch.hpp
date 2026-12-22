@@ -17,6 +17,8 @@
 
 namespace skity {
 
+class HWLayer;
+
 bool CanRectWriteOpaqueDepth(const Paint& paint, const HWBlendPlan& blend_plan,
                              bool is_pixel_aligned, uint32_t sample_count);
 
@@ -27,9 +29,20 @@ class HWRectBatch final : public HWBatch {
 
   ~HWRectBatch() override = default;
 
+  static HWBatchTypeId TypeId();
+
+  static void Submit(HWLayer* layer, const Matrix& transform, const Rect& rect,
+                     const Rect& raw_layer_bounds, const Paint& paint,
+                     const HWBlendPlan& plan, uint32_t sample_count,
+                     bool is_pixel_aligned, bool requires_non_overlapping);
+
   HWDrawType GetDrawType() const override { return HWDrawType::kRect; }
 
   bool TryAppend(const WGSLRectGeometry::Instance& instance);
+
+  bool MatchesColorFilter(const Paint& paint) const {
+    return paint_.GetColorFilter() == paint.GetColorFilter();
+  }
 
  protected:
   void OnGenerateDrawStep(ArrayList<HWDrawStep*, 2>& steps,

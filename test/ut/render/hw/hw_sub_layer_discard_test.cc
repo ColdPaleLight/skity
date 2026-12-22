@@ -9,6 +9,7 @@
 
 #include "src/gpu/gpu_context_impl.hpp"
 #include "src/gpu/gpu_device.hpp"
+#include "src/render/hw/batch/hw_rect_batch.hpp"
 #include "src/render/hw/layer/hw_sub_layer.hpp"
 #include "src/utils/arena_allocator.hpp"
 
@@ -175,8 +176,10 @@ TEST(HWLayer, AssignsDepthBeforeMerging) {
   const auto plan = ResolveCoefficientBlendPlan(BlendMode::kSrcOver);
   const Rect first = Rect::MakeXYWH(0.f, 0.f, 10.f, 10.f);
   const Rect second = Rect::MakeXYWH(12.f, 0.f, 10.f, 10.f);
-  layer.SubmitRect(Matrix{}, first, first, paint, plan, 1, true, false);
-  layer.SubmitRect(Matrix{}, second, second, paint, plan, 1, true, false);
+  HWRectBatch::Submit(&layer, Matrix{}, first, first, paint, plan, 1, true,
+                      false);
+  HWRectBatch::Submit(&layer, Matrix{}, second, second, paint, plan, 1, true,
+                      false);
 
   EXPECT_EQ(layer.GetState()->GetDrawDepth(), 2u);
   EXPECT_EQ(layer.GetBatchStats().logical_draw_count, 2u);

@@ -18,6 +18,9 @@
 
 namespace skity {
 
+class CoverageAARenderer;
+class HWLayer;
+
 class HWCoveragePathBatch final : public HWBatch {
  public:
   HWCoveragePathBatch(const HWBatchKey& key, Matrix local_to_physical,
@@ -25,6 +28,15 @@ class HWCoveragePathBatch final : public HWBatch {
                       bool enable_conflation_correction, uint32_t raw_depth);
 
   ~HWCoveragePathBatch() override = default;
+
+  static HWBatchTypeId TypeId();
+
+  static void Submit(HWLayer* layer, const Matrix& local_to_physical,
+                     const Matrix& physical_to_layer, Path path,
+                     const Paint& paint, const Rect& raw_layer_bounds,
+                     const HWBlendPlan& plan, uint32_t sample_count,
+                     bool enable_conflation_correction,
+                     CoverageAARenderer* renderer);
 
   HWDrawType GetDrawType() const override { return HWDrawType::kPath; }
 

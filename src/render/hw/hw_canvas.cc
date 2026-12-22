@@ -23,7 +23,10 @@
 #include "src/logging.hpp"
 #include "src/render/auto_canvas.hpp"
 #include "src/render/canvas_state.hpp"
+#include "src/render/hw/batch/hw_coverage_path_batch.hpp"
 #include "src/render/hw/batch/hw_image_rect_batch.hpp"
+#include "src/render/hw/batch/hw_rect_batch.hpp"
+#include "src/render/hw/batch/hw_rrect_batch.hpp"
 #include "src/render/hw/batch/hw_text_batch.hpp"
 #include "src/render/hw/coverage/coverage_aa_renderer.hpp"
 #include "src/render/hw/draw/hw_dynamic_path_clip.hpp"
@@ -679,8 +682,8 @@ void HWCanvas::SubmitAtlas(const GlyphAtlasDraw& operation) {
   item.effect = operation.effect;
   item.is_stroke = operation.is_stroke;
   item.layer_to_local = operation.layer_to_local;
-  layer->SubmitText(item, raw_layer_bounds, *plan, GetCanvasSampleCount(),
-                    requires_non_overlapping_draws);
+  HWTextBatch::Submit(layer, item, raw_layer_bounds, *plan,
+                      GetCanvasSampleCount(), requires_non_overlapping_draws);
 }
 
 void HWCanvas::SubmitPath(const Path& path, const Paint& paint,
@@ -741,8 +744,8 @@ void HWCanvas::DrawPathInternal(const Path& path, const Paint& paint,
                                      source_is_opaque, caps,
                                      layer->SupportsTextureCopyDstRead());
       DEBUG_CHECK(plan.has_value());
-      layer->SubmitCoveragePath(
-          layer_to_physical * transform, physical_to_layer, path, paint,
+      HWCoveragePathBatch::Submit(
+          layer, layer_to_physical * transform, physical_to_layer, path, paint,
           layer_bounds, *plan, GetCanvasSampleCount(),
           surface_->GetCoverageAAMode() ==
               CoverageAAMode::kConflationCorrection,
@@ -871,9 +874,9 @@ void HWCanvas::DrawRectInternal(const Rect& rect, const Paint& paint,
       plan->dst_read_strategy == DstReadStrategy::kNativeBlend &&
       !caps.supports_native_advanced_blend_coherent;
   const bool is_pixel_aligned = rect_stays_rect && IsPixelAligned(physical_rect);
-  layer->SubmitRect(transform, rect, physical_rect, paint, *plan,
-                    GetCanvasSampleCount(), is_pixel_aligned,
-                    requires_non_overlapping);
+  HWRectBatch::Submit(layer, transform, rect, physical_rect, paint, *plan,
+                      GetCanvasSampleCount(), is_pixel_aligned,
+                      requires_non_overlapping);
 }
 
 bool HWCanvas::NeedsFallbackToPathDraw(const RRect& rrect, const Paint& paint,
@@ -945,8 +948,8 @@ void HWCanvas::DrawRRectInternal(const RRect& rrect, const Paint& paint,
                                    /*has_fragment_mask=*/true, source_is_opaque,
                                    caps, layer->SupportsTextureCopyDstRead());
     DEBUG_CHECK(plan.has_value());
-    layer->SubmitRRect(transform, rrect, raw_layer_bounds, paint, *plan,
-                       GetCanvasSampleCount());
+    HWRRectBatch::Submit(layer, transform, rrect, raw_layer_bounds, paint,
+                         *plan, GetCanvasSampleCount());
   };
 
   auto draw_fill = [&]() {
@@ -1091,9 +1094,9 @@ void HWCanvas::OnDrawImageRect(std::shared_ptr<Image> image, const Rect& src,
           item.alpha = work_paint.GetAlphaF();
           item.is_unpremul =
               image->GetAlphaType() == AlphaType::kUnpremul_AlphaType;
-          layer->SubmitImageRect(item, physical_rect, work_paint, *plan,
-                                 sample_count, write_depth,
-                                 requires_non_overlapping);
+          HWImageRectBatch::Submit(layer, item, physical_rect, work_paint,
+                                   *plan, sample_count, write_depth,
+                                   requires_non_overlapping);
           return;
         }
       }

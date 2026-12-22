@@ -17,6 +17,8 @@
 
 namespace skity {
 
+class HWLayer;
+
 struct TextBatchItem {
   Matrix draw_transform = Matrix{};
   Matrix quad_transform = Matrix{};
@@ -35,6 +37,12 @@ class HWTextBatch final : public HWBatch {
   HWTextBatch(const HWBatchKey& key, const TextBatchItem& item);
 
   ~HWTextBatch() override = default;
+
+  static HWBatchTypeId TypeId();
+
+  static void Submit(HWLayer* layer, const TextBatchItem& item,
+                     const Rect& raw_layer_bounds, const HWBlendPlan& plan,
+                     uint32_t sample_count, bool requires_non_overlapping);
 
   HWDrawType GetDrawType() const override { return HWDrawType::kText; }
 

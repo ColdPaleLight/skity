@@ -14,6 +14,8 @@
 
 namespace skity {
 
+class HWLayer;
+
 class HWRRectBatch final : public HWBatch {
  public:
   HWRRectBatch(const Matrix& transform, const HWBatchKey& key,
@@ -21,9 +23,20 @@ class HWRRectBatch final : public HWBatch {
 
   ~HWRRectBatch() override = default;
 
+  static HWBatchTypeId TypeId();
+
+  static void Submit(HWLayer* layer, const Matrix& transform,
+                     const RRect& rrect, const Rect& raw_layer_bounds,
+                     const Paint& paint, const HWBlendPlan& plan,
+                     uint32_t sample_count);
+
   HWDrawType GetDrawType() const override { return HWDrawType::kRRect; }
 
   bool TryAppend(const WGSLRRectGeometry::Instance& instance);
+
+  bool MatchesColorFilter(const Paint& paint) const {
+    return paint_.GetColorFilter() == paint.GetColorFilter();
+  }
 
  protected:
   void OnGenerateDrawStep(ArrayList<HWDrawStep*, 2>& steps,

@@ -7,10 +7,61 @@
 #include <utility>
 
 #include "src/logging.hpp"
+#include "src/render/hw/coverage/coverage_aa_renderer.hpp"
 #include "src/render/hw/draw/step/color_step.hpp"
 #include "src/render/hw/draw/wgx_utils.hpp"
+#include "src/render/hw/hw_layer.hpp"
 
 namespace skity {
+
+HWBatchTypeId HWCoveragePathBatch::TypeId() {
+  static const char kTag = 0;
+  return &kTag;
+}
+
+void HWCoveragePathBatch::Submit(HWLayer* layer,
+                                 const Matrix& local_to_physical,
+                                 const Matrix& physical_to_layer, Path path,
+                                 const Paint& paint,
+                                 const Rect& raw_layer_bounds,
+                                 const HWBlendPlan& plan, uint32_t sample_count,
+                                 bool enable_conflation_correction,
+                                 CoverageAARenderer* renderer) {
+  if (layer == nullptr) {
+    return;
+  }
+
+  const bool solid = paint.GetShader() == nullptr;
+  uint64_t sub_key = HashPointerKey(paint.GetColorFilter().get());
+  sub_key = HWBatchKey::MixHash(sub_key,
+                                enable_conflation_correction ? 1ULL : 0ULL);
+  sub_key = HWBatchKey::MixHash(sub_key, solid ? 1ULL : 0ULL);
+
+  HWBatchSubmitDesc desc{};
+  desc.raw_layer_bounds = raw_layer_bounds;
+  desc.scissor_check_bounds = raw_layer_bounds;
+  desc.blend_plan = plan;
+  desc.sample_count = sample_count;
+  desc.material_sub_key = sub_key;
+  desc.write_depth = false;
+  desc.requires_non_overlapping = true;
+  desc.can_merge = solid;
+
+  layer->SubmitBatch<HWCoveragePathBatch>(
+      desc,
+      [&](HWCoveragePathBatch* batch, uint32_t raw_depth) {
+        return batch->TryAppend(local_to_physical, path, paint, raw_depth);
+      },
+      [&](ArenaAllocator* arena, const HWBatchKey& key, uint32_t raw_depth) {
+        auto* batch = arena->Make<HWCoveragePathBatch>(
+            key, local_to_physical, physical_to_layer, std::move(path), paint,
+            enable_conflation_correction, raw_depth);
+        if (renderer != nullptr) {
+          renderer->AddBatch(batch);
+        }
+        return batch;
+      });
+}
 
 HWCoveragePathBatch::HWCoveragePathBatch(const HWBatchKey& key,
                                          Matrix local_to_physical,

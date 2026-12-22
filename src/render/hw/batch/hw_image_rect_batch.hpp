@@ -18,6 +18,8 @@
 
 namespace skity {
 
+class HWLayer;
+
 struct ImageRectBatchItem {
   Matrix transform = Matrix{};
   Rect dst_rect = Rect::MakeEmpty();
@@ -37,12 +39,19 @@ class HWImageRectBatch final : public HWBatch {
 
   ~HWImageRectBatch() override = default;
 
+  static HWBatchTypeId TypeId();
+
+  static void Submit(HWLayer* layer, const ImageRectBatchItem& item,
+                     const Rect& raw_layer_bounds, const Paint& paint,
+                     const HWBlendPlan& plan, uint32_t sample_count,
+                     bool write_depth, bool requires_non_overlapping);
+
   HWDrawType GetDrawType() const override { return HWDrawType::kRect; }
 
   static uint64_t ComputeMaterialSubKey(const GPUSamplerDescriptor& sampler_desc,
                                         const Paint& paint);
 
-  bool TryAppend(const ImageRectBatchItem& item);
+  bool TryAppend(const ImageRectBatchItem& item, const Paint& paint);
 
   const ImageRectGeometryData& GetGeometryData() const { return data_; }
 
