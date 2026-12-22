@@ -13,15 +13,17 @@
 #include <vector>
 
 #include "skity/graphic/image.hpp"
+#include "src/render/hw/batch/hw_batch_bounds.hpp"
 #include "src/render/hw/draw/wgx_programmable_blending.hpp"
 #include "src/render/hw/hw_blend_plan.hpp"
-#include "src/render/hw/hw_draw_pass.hpp"
 #include "src/render/hw/hw_render_target_cache.hpp"
 #include "src/render/hw/hw_static_buffer.hpp"
 #include "src/utils/arena_allocator.hpp"
 #include "src/utils/vector_cache.hpp"
 
 namespace skity {
+
+struct DstTextureCopyInfo;
 
 class HWStageBuffer;
 class GPURenderPass;
@@ -88,7 +90,9 @@ inline HWDrawState operator|=(HWDrawState& lhs, HWDrawState rhs) {
 
 class HWDraw {
  public:
-  explicit HWDraw(Matrix transform) : transform_(transform) {}
+  explicit HWDraw(Matrix transform) : transform_(transform) {
+    batch_bounds_.Reset({Rect::MakeLTRB(-1E9F, -1E9F, 1E9F, 1E9F), ~uint64_t{0}});
+  }
 
   virtual ~HWDraw() = default;
 
@@ -137,39 +141,32 @@ class HWDraw {
 
   float GetClipValue() const { return clip_value_; }
 
-  const Rect& GetLayerSpaceBounds() const { return layer_space_bounds_; }
+  const Rect& GetLayerSpaceBounds() const { return batch_bounds_.TotalBounds(); }
 
   void SetLayerSpaceBounds(const Rect& layer_space_bounds) {
-    layer_space_bounds_ = layer_space_bounds;
+    batch_bounds_.Reset({layer_space_bounds, ~uint64_t{0}});
+  }
+
+  const BatchBounds& GetBatchBounds() const { return batch_bounds_; }
+
+  BatchBounds& MutableBatchBounds() { return batch_bounds_; }
+
+  void InitBatchBounds(const ItemBounds& bounds) {
+    batch_bounds_.Reset(bounds);
+  }
+
+  virtual bool IsBatch() const { return false; }
+
+  static float NormalizeDrawDepth(uint32_t raw_depth,
+                                  uint32_t total_clip_depth) {
+    return raw_depth > 0
+               ? static_cast<float>(raw_depth) /
+                     static_cast<float>(total_clip_depth + 1)
+               : 0.f;
   }
 
   void SetRequiresNonOverlappingDraws(bool requires_non_overlapping_draws) {
     requires_non_overlapping_draws_ = requires_non_overlapping_draws;
-  }
-
-  bool CanMerge(HWDrawType type, const HWDraw* clip, const Rect& scissor,
-                const HWBlendPlan& plan, bool non_overlapping,
-                const Rect& bounds) const {
-    return type != HWDrawType::kUnknow && GetDrawType() == type &&
-           GetClipDraw() == clip && GetScissorBox() == scissor &&
-           blend_plan_ == plan &&
-           requires_non_overlapping_draws_ == non_overlapping &&
-           (!non_overlapping || !Rect::Intersect(layer_space_bounds_, bounds));
-  }
-
-  // The incoming draw has not been merged or added to the pass.
-  bool MergeIfPossible(HWDraw* draw) {
-    if (!CanMerge(draw->GetDrawType(), draw->GetClipDraw(),
-                  draw->GetScissorBox(), draw->blend_plan_,
-                  draw->requires_non_overlapping_draws_,
-                  draw->layer_space_bounds_)) {
-      return false;
-    }
-    bool merged = OnMergeIfPossible(draw);
-    if (merged) {
-      layer_space_bounds_.Join(draw->layer_space_bounds_);
-    }
-    return merged;
   }
 
   virtual HWDrawType GetDrawType() const { return HWDrawType::kUnknow; }
@@ -189,8 +186,6 @@ class HWDraw {
 
   virtual void OnGenerateCommand(HWDrawContext* context, HWDrawState state) = 0;
 
-  virtual bool OnMergeIfPossible(HWDraw* draw) { return false; }
-
   void SetTransform(const Matrix& matrix) { transform_ = matrix; }
 
  private:
@@ -206,7 +201,7 @@ class HWDraw {
   bool requires_non_overlapping_draws_ = false;
   HWDrawState draw_state_ = HWDrawState::kDrawStateNone;
   Rect scissor_rect_ = {};
-  Rect layer_space_bounds_ = Rect::MakeLTRB(-1E9F, -1E9F, 1E9F, 1E9F);
+  BatchBounds batch_bounds_ = {};
   HWDraw* clip_draw_ = nullptr;
   HWBlendPlan blend_plan_ = {};
 };

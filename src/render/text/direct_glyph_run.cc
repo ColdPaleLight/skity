@@ -7,9 +7,9 @@
 #include <algorithm>
 #include <cmath>
 
-#include "src/render/hw/draw/hw_dynamic_text_draw.hpp"
 #include "src/render/text/atlas_glyph_run.hpp"
 #include "src/render/text/glyph_position.hpp"
+#include "src/render/text/text_transform.hpp"
 
 namespace skity {
 namespace {
@@ -33,7 +33,7 @@ class DirectGlyphRun final : public AtlasGlyphRun {
     const Matrix text_transform =
         local_to_raster_ * Matrix::Translate(origin_.x, origin_.y);
     const Matrix quad_transform =
-        HWDynamicTextDraw::CalcTransform(local_to_raster_, text_transform);
+        CalcTextTransform(local_to_raster_, text_transform);
     return AtlasGlyphDrawParams{
         context.raster_to_layer, quad_transform,
         context.raster_to_layer * local_to_raster_,
@@ -129,8 +129,6 @@ void AppendPreparedDirectGlyphRuns(const GlyphRunInput& input,
   auto list = batches.TakeBatches();
   for (auto& batch : list) {
     const auto effect = MaskAtlasEffect(batch.format);
-    batch.direct_a8 = !is_stroke && format == AtlasFormat::A8 &&
-                      effect == TextAtlasEffect::kA8Coverage;
     auto* run = context.arena.Make<DirectGlyphRun>(
         atlas, std::move(batch), paint, is_stroke, effect,
         context.local_to_raster, input.origin);

@@ -127,6 +127,15 @@ fn get_vertex_position(a_pos: vec2<f32>, cs: CommonSlot) -> vec4<f32> {
   )";
 }
 
+const char* CommonVertexWithDepthWGSL() {
+  return R"(
+fn get_vertex_position_with_depth(a_pos: vec2<f32>, z: f32, cs: CommonSlot) -> vec4<f32> {
+    var pos: vec4<f32> = cs.mvp * cs.userTransform * vec4<f32>(a_pos, 0.0, 1.0);
+    return vec4<f32>(pos.x, pos.y, z * pos.w, pos.w);
+}
+  )";
+}
+
 bool SetupCommonInfo(const wgx::BindGroupEntry* entry, const Matrix& mvp,
                      const Matrix& user_transform, float clip_depth) {
   if (entry == nullptr || entry->type_definition == nullptr ||

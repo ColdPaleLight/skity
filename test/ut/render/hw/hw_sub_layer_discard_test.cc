@@ -165,32 +165,22 @@ class SucceedingGPUContext : public FailingGPUContext {
 };
 
 TEST(HWLayer, AssignsDepthBeforeMerging) {
-  class MergeDraw : public StubDraw {
-   public:
-    MergeDraw() : StubDraw(kDrawStateNone) {}
-
-    HWDrawType GetDrawType() const override { return HWDrawType::kPath; }
-
-    bool OnMergeIfPossible(HWDraw* draw) override {
-      merged_depth = draw->GetClipDepth();
-      return true;
-    }
-
-    uint32_t merged_depth = 0;
-  };
-
   ArenaAllocator arena;
   TestParentLayer layer(Rect::MakeWH(32.f, 32.f), 32, 32);
   layer.SetArenaAllocator(&arena);
   layer.SetEnableMergingDrawCall(true);
 
-  MergeDraw first, second;
-  layer.AddDraw(&first);
-  layer.AddDraw(&second);
+  Paint paint;
+  paint.SetColor(Color_RED);
+  const auto plan = ResolveCoefficientBlendPlan(BlendMode::kSrcOver);
+  const Rect first = Rect::MakeXYWH(0.f, 0.f, 10.f, 10.f);
+  const Rect second = Rect::MakeXYWH(12.f, 0.f, 10.f, 10.f);
+  layer.SubmitRect(Matrix{}, first, first, paint, plan, 1, true, false);
+  layer.SubmitRect(Matrix{}, second, second, paint, plan, 1, true, false);
 
-  EXPECT_EQ(first.GetClipDepth(), 1u);
-  EXPECT_EQ(first.merged_depth, 2u);
   EXPECT_EQ(layer.GetState()->GetDrawDepth(), 2u);
+  EXPECT_EQ(layer.GetBatchStats().logical_draw_count, 2u);
+  EXPECT_EQ(layer.GetBatchStats().created_batch_count, 1u);
 }
 
 }  // namespace

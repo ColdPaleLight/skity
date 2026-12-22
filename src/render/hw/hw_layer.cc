@@ -19,8 +19,13 @@
 #include "src/gpu/gpu_texture.hpp"
 #include "src/gpu/texture_impl.hpp"
 #include "src/logging.hpp"
+#include "src/render/hw/batch/hw_coverage_path_batch.hpp"
+#include "src/render/hw/batch/hw_image_rect_batch.hpp"
+#include "src/render/hw/batch/hw_rect_batch.hpp"
+#include "src/render/hw/batch/hw_rrect_batch.hpp"
+#include "src/render/hw/batch/hw_text_batch.hpp"
+#include "src/render/hw/coverage/coverage_aa_renderer.hpp"
 #include "src/render/hw/draw/hw_dynamic_path_draw.hpp"
-#include "src/render/hw/draw/hw_dynamic_text_draw.hpp"
 #include "src/render/hw/hw_blend_plan.hpp"
 #include "src/render/hw/hw_draw.hpp"
 #include "src/render/hw/hw_draw_pass.hpp"
@@ -40,7 +45,9 @@ HWLayer::HWLayer(Matrix matrix, int32_t depth, Rect bounds, uint32_t width,
       world_matrix_(Matrix{}),
       bounds_to_physical_matrix_(
           Matrix::Scale(width_ / bounds_.Width(), height_ / bounds_.Height()) *
-          Matrix::Translate(-bounds_.Left(), -bounds_.Top())) {
+          Matrix::Translate(-bounds_.Left(), -bounds_.Top())),
+      inv_tile_w_(8.f / static_cast<float>(std::max(1u, width_))),
+      inv_tile_h_(8.f / static_cast<float>(std::max(1u, height_))) {
   state_.SaveClipBounds(Rect::MakeWH(width_, height_), true);
 }
 
@@ -114,28 +121,362 @@ Rect HWLayer::ClampDrawBounds(Rect bounds) const {
   return bounds;
 }
 
-bool HWLayer::TryAppendDirect(const DirectGlyphDraw& draw,
-                              const HWBlendPlan& plan, uint32_t samples) {
-  // AddDraw must emit pending clip work in order before attempting a merge.
-  if (!enable_merging_draw_call_ || !pending_clip_.empty() ||
-      draw_passes_.empty() || draw_passes_.back()->draw_ops.empty()) {
-    return false;
+ItemBounds HWLayer::MakeItemBounds(const Rect& clamped_bounds) const {
+  return {clamped_bounds,
+          ComputeTileMask(clamped_bounds, inv_tile_w_, inv_tile_h_)};
+}
+
+Rect HWLayer::ResolveEffectiveScissor(const Rect& raw_layer_bounds,
+                                      bool* promoted) const {
+  const Rect& clip = state_.CurrentClipBounds();
+  if (!raw_layer_bounds.IsEmpty() && clip.Contains(raw_layer_bounds)) {
+    if (promoted) {
+      *promoted = true;
+    }
+    return Rect::MakeWH(width_, height_);
   }
-  auto* last = draw_passes_.back()->draw_ops.back();
-  const Rect bounds = ClampDrawBounds(CalculateLayerSpaceBounds(
-      draw.paint.ComputeFastBounds(draw.params.layer_bounds), Matrix{}));
-  if (last->GetSampleCount() != samples ||
-      last->GetColorFormat() != GetColorFormat() ||
-      last->GetColorSpace() != GetColorSpace() ||
-      !last->CanMerge(HWDrawType::kText, state_.LastClipDraw(),
-                      state_.CurrentClipBounds(), plan, false, bounds) ||
-      !static_cast<HWDynamicTextDraw*>(last)->TryAppendDirect(draw)) {
-    return false;
+  if (promoted) {
+    *promoted = false;
   }
-  auto combined = last->GetLayerSpaceBounds();
-  combined.Join(bounds);
-  last->SetLayerSpaceBounds(combined);
+  return clip;
+}
+
+const HWBatchStats& HWLayer::GetBatchStats() const {
+  static const HWBatchStats kEmpty{};
+  if (draw_passes_.empty()) {
+    return kEmpty;
+  }
+  return draw_passes_.back()->batch_manager.GetStats();
+}
+
+void HWLayer::SubmitText(const TextBatchItem& item,
+                         const Rect& raw_layer_bounds, const HWBlendPlan& plan,
+                         uint32_t sample_count, bool requires_non_overlapping) {
+  if (!item.quads || item.quads->empty() || !item.paint) {
+    return;
+  }
+  Rect effective_scissor;
+  ItemBounds bounds;
+  uint32_t raw_depth = 0;
+  if (!PrepareSubmission(raw_layer_bounds, raw_layer_bounds,
+                         plan.dst_read_strategy, &effective_scissor, &bounds,
+                         &raw_depth)) {
+    return;
+  }
+
+  const bool needs_dst_copy =
+      plan.dst_read_strategy == DstReadStrategy::kTextureCopy;
+  auto* pass = draw_passes_.back();
+  const Matrix normalized_transform =
+      HWTextBatch::ResolveNormalizedTransform(item.draw_transform, *item.paint);
+  const std::shared_ptr<GPUSampler> incoming_sampler =
+      item.sampler ? *item.sampler : nullptr;
+  const bool color_atlas = item.effect == TextAtlasEffect::kColor ||
+                           item.effect == TextAtlasEffect::kColorSwizzleRB;
+  const bool can_merge = enable_merging_draw_call_ && !needs_dst_copy &&
+                         (color_atlas || !item.paint->GetShader());
+
+  HWBatchKey key{};
+  key.type = HWBatchType::kText;
+  key.write_depth = false;
+  key.requires_non_overlapping = requires_non_overlapping;
+  key.clip_epoch = pass->batch_manager.ClipEpoch();
+  key.sample_count = sample_count;
+  key.scissor = effective_scissor;
+  key.blend_plan = plan;
+  key.material_sub_key = HWTextBatch::ComputeMaterialSubKey(
+      normalized_transform, item.effect, incoming_sampler, item.layer_to_local,
+      *item.paint);
+  key.ComputeHash();
+
+  TextBatchItem depth_item = item;
+  depth_item.raw_depth = raw_depth;
+
+  pass->batch_manager.Submit<HWTextBatch>(
+      pass->draw_ops, can_merge, key, bounds,
+      [&](HWTextBatch* batch) { return batch->TryAppend(depth_item); },
+      [&]() {
+        auto* batch = arena_allocator_->Make<HWTextBatch>(key, depth_item);
+        InitNewBatch(batch, effective_scissor, plan, sample_count, raw_depth,
+                     requires_non_overlapping);
+        return batch;
+      });
+}
+
+void HWLayer::SubmitCoveragePath(const Matrix& local_to_physical,
+                                 const Matrix& physical_to_layer, Path path,
+                                 const Paint& paint,
+                                 const Rect& raw_layer_bounds,
+                                 const HWBlendPlan& plan, uint32_t sample_count,
+                                 bool enable_conflation_correction,
+                                 CoverageAARenderer* renderer) {
+  Rect effective_scissor;
+  ItemBounds bounds;
+  uint32_t raw_depth = 0;
+  if (!PrepareSubmission(raw_layer_bounds, raw_layer_bounds,
+                         plan.dst_read_strategy, &effective_scissor, &bounds,
+                         &raw_depth)) {
+    return;
+  }
+
+  const bool solid = paint.GetShader() == nullptr;
+  const bool needs_dst_copy =
+      plan.dst_read_strategy == DstReadStrategy::kTextureCopy;
+  auto* pass = draw_passes_.back();
+
+  uint64_t sub_key = HashPointerKey(paint.GetColorFilter().get());
+  sub_key = HWBatchKey::MixHash(sub_key,
+                                enable_conflation_correction ? 1ULL : 0ULL);
+  sub_key = HWBatchKey::MixHash(sub_key, solid ? 1ULL : 0ULL);
+
+  HWBatchKey key{};
+  key.type = HWBatchType::kCoveragePath;
+  key.write_depth = false;
+  key.requires_non_overlapping = true;
+  key.clip_epoch = pass->batch_manager.ClipEpoch();
+  key.sample_count = sample_count;
+  key.scissor = effective_scissor;
+  key.blend_plan = plan;
+  key.material_sub_key = sub_key;
+  key.ComputeHash();
+
+  pass->batch_manager.Submit<HWCoveragePathBatch>(
+      pass->draw_ops, enable_merging_draw_call_ && !needs_dst_copy && solid,
+      key, bounds,
+      [&](HWCoveragePathBatch* batch) {
+        return batch->TryAppend(local_to_physical, path, paint, raw_depth);
+      },
+      [&]() {
+        auto* batch = arena_allocator_->Make<HWCoveragePathBatch>(
+            key, local_to_physical, physical_to_layer, std::move(path), paint,
+            enable_conflation_correction, raw_depth);
+        InitNewBatch(batch, effective_scissor, plan, sample_count, raw_depth,
+                     /*requires_non_overlapping=*/true);
+        if (renderer != nullptr) {
+          renderer->AddBatch(batch);
+        }
+        return batch;
+      });
+}
+
+bool HWLayer::PrepareSubmission(const Rect& raw_layer_bounds,
+                                const Rect& scissor_check_bounds,
+                                DstReadStrategy dst_read_strategy,
+                                Rect* out_scissor, ItemBounds* out_bounds,
+                                uint32_t* out_raw_depth) {
+  FlushPendingClip();
+
+  bool scissor_promoted = false;
+  const Rect effective_scissor =
+      ResolveEffectiveScissor(scissor_check_bounds, &scissor_promoted);
+  if (scissor_promoted) {
+    draw_passes_.back()->batch_manager.RecordScissorPromotion();
+  }
+
+  const Rect clamped_rect = ClampDrawBounds(raw_layer_bounds);
+  const bool needs_dst_copy =
+      dst_read_strategy == DstReadStrategy::kTextureCopy;
+  if (needs_dst_copy) {
+    auto dst_texture_copy_info = BuildDstTextureCopyInfo(clamped_rect);
+    if (!dst_texture_copy_info) {
+      return false;
+    }
+
+    auto copy_source_pass = draw_passes_.back();
+    auto& copy_info = copy_source_pass->dst_texture_copy_info.emplace(
+        std::move(dst_texture_copy_info.value()));
+    auto new_draw_pass = arena_allocator_->Make<HWDrawPass>();
+    new_draw_pass->dst_read_texture_copy_info = &copy_info;
+    new_draw_pass->clip_replay_count = state_.GetRecordedClipCount();
+    draw_passes_.push_back(new_draw_pass);
+    if (GetSampleCount() > 1) {
+      auto load_info = CreateEmulatedLoadInfo();
+      HWDraw* load_draw = load_info.draw;
+      new_draw_pass->emulated_load_info = std::move(load_info);
+      load_draw->SetClipDepth(state_.GetNextDrawDepth());
+      // Emulated load must restore the full layer color contents before clip
+      // replay runs, otherwise clip-outside pixels remain transparent.
+      load_draw->SetScissorBox(Rect::MakeWH(width_, height_));
+      const Rect full_rect = Rect::MakeSize(Vec2{width_, height_});
+      load_draw->InitBatchBounds(MakeItemBounds(full_rect));
+    }
+  }
+
+  const uint32_t raw_depth = state_.GetNextDrawDepth();
+  auto* current_pass = draw_passes_.back();
+  if (current_pass->first_draw_depth == 0) {
+    current_pass->first_draw_depth = raw_depth;
+  }
+
+  *out_scissor = effective_scissor;
+  *out_bounds = MakeItemBounds(clamped_rect);
+  *out_raw_depth = raw_depth;
   return true;
+}
+
+void HWLayer::InitNewBatch(HWBatch* batch, const Rect& effective_scissor,
+                           const HWBlendPlan& plan, uint32_t sample_count,
+                           uint32_t raw_depth, bool requires_non_overlapping) {
+  batch->SetColorFormat(GetColorFormat());
+  batch->SetColorSpace(GetColorSpace());
+  batch->SetScissorBox(effective_scissor);
+  batch->SetClipDraw(state_.LastClipDraw());
+  batch->SetSampleCount(sample_count);
+  batch->SetBlendPlan(plan);
+  batch->SetClipDepth(raw_depth);
+  batch->SetRequiresNonOverlappingDraws(requires_non_overlapping);
+}
+
+void HWLayer::SubmitRect(const Matrix& transform, const Rect& rect,
+                         const Rect& raw_layer_bounds, const Paint& paint,
+                         const HWBlendPlan& plan, uint32_t sample_count,
+                         bool is_pixel_aligned, bool requires_non_overlapping) {
+  const Rect scissor_check_bounds =
+      (!is_pixel_aligned && paint.IsAntiAlias())
+          ? raw_layer_bounds.MakeOutset(1.f, 1.f)
+          : raw_layer_bounds;
+  Rect effective_scissor;
+  ItemBounds bounds;
+  uint32_t raw_depth = 0;
+  if (!PrepareSubmission(raw_layer_bounds, scissor_check_bounds,
+                         plan.dst_read_strategy, &effective_scissor, &bounds,
+                         &raw_depth)) {
+    return;
+  }
+
+  const bool solid = paint.GetShader() == nullptr;
+  const bool write_depth =
+      CanRectWriteOpaqueDepth(paint, plan, is_pixel_aligned, sample_count);
+  const bool needs_dst_copy =
+      plan.dst_read_strategy == DstReadStrategy::kTextureCopy;
+  auto* pass = draw_passes_.back();
+
+  HWBatchKey key{};
+  key.type = HWBatchType::kRect;
+  key.write_depth = write_depth;
+  key.requires_non_overlapping = requires_non_overlapping;
+  key.clip_epoch = pass->batch_manager.ClipEpoch();
+  key.sample_count = sample_count;
+  key.scissor = effective_scissor;
+  key.blend_plan = plan;
+  key.material_sub_key =
+      solid ? HashPointerKey(paint.GetColorFilter().get()) : 0;
+  key.ComputeHash();
+
+  WGSLRectGeometry::Instance instance{
+      rect,
+      {transform.GetScaleX(), transform.GetSkewY(), transform.GetSkewX(),
+       transform.GetScaleY()},
+      {transform.GetTranslateX(), transform.GetTranslateY()},
+      paint.GetFillColor(GetColorSpace()),
+      raw_depth,
+  };
+
+  pass->batch_manager.Submit<HWRectBatch>(
+      pass->draw_ops, enable_merging_draw_call_ && !needs_dst_copy && solid,
+      key, bounds,
+      [&](HWRectBatch* batch) { return batch->TryAppend(instance); },
+      [&]() {
+        auto* batch =
+            arena_allocator_->Make<HWRectBatch>(transform, key, paint, instance);
+        InitNewBatch(batch, effective_scissor, plan, sample_count, raw_depth,
+                     requires_non_overlapping);
+        return batch;
+      });
+}
+
+void HWLayer::SubmitRRect(const Matrix& transform, const RRect& rrect,
+                          const Rect& raw_layer_bounds, const Paint& paint,
+                          const HWBlendPlan& plan, uint32_t sample_count) {
+  const Rect scissor_check_bounds = raw_layer_bounds.MakeOutset(1.f, 1.f);
+  Rect effective_scissor;
+  ItemBounds bounds;
+  uint32_t raw_depth = 0;
+  if (!PrepareSubmission(raw_layer_bounds, scissor_check_bounds,
+                         plan.dst_read_strategy, &effective_scissor, &bounds,
+                         &raw_depth)) {
+    return;
+  }
+
+  const bool solid = paint.GetShader() == nullptr;
+  const bool needs_dst_copy =
+      plan.dst_read_strategy == DstReadStrategy::kTextureCopy;
+  auto* pass = draw_passes_.back();
+
+  HWBatchKey key{};
+  key.type = HWBatchType::kRRect;
+  key.write_depth = false;
+  key.requires_non_overlapping = false;
+  key.clip_epoch = pass->batch_manager.ClipEpoch();
+  key.sample_count = sample_count;
+  key.scissor = effective_scissor;
+  key.blend_plan = plan;
+  key.material_sub_key =
+      solid ? HashPointerKey(paint.GetColorFilter().get()) : 0;
+  key.ComputeHash();
+
+  WGSLRRectGeometry::Instance instance = WGSLRRectGeometry::MakeInstance(
+      transform, rrect, paint, scale_, GetColorSpace());
+  instance.raw_depth = raw_depth;
+
+  pass->batch_manager.Submit<HWRRectBatch>(
+      pass->draw_ops, enable_merging_draw_call_ && !needs_dst_copy && solid,
+      key, bounds,
+      [&](HWRRectBatch* batch) { return batch->TryAppend(instance); },
+      [&]() {
+        auto* batch = arena_allocator_->Make<HWRRectBatch>(transform, key,
+                                                           paint, instance);
+        InitNewBatch(batch, effective_scissor, plan, sample_count, raw_depth,
+                     /*requires_non_overlapping=*/false);
+        return batch;
+      });
+}
+
+void HWLayer::SubmitImageRect(const ImageRectBatchItem& item,
+                              const Rect& raw_layer_bounds, const Paint& paint,
+                              const HWBlendPlan& plan, uint32_t sample_count,
+                              bool write_depth, bool requires_non_overlapping) {
+  if (!item.texture || !item.sampler) {
+    return;
+  }
+  Rect effective_scissor;
+  ItemBounds bounds;
+  uint32_t raw_depth = 0;
+  if (!PrepareSubmission(raw_layer_bounds, raw_layer_bounds,
+                         plan.dst_read_strategy, &effective_scissor, &bounds,
+                         &raw_depth)) {
+    return;
+  }
+
+  const bool needs_dst_copy =
+      plan.dst_read_strategy == DstReadStrategy::kTextureCopy;
+  auto* pass = draw_passes_.back();
+
+  HWBatchKey key{};
+  key.type = HWBatchType::kImageRect;
+  key.write_depth = write_depth;
+  key.requires_non_overlapping = requires_non_overlapping;
+  key.clip_epoch = pass->batch_manager.ClipEpoch();
+  key.sample_count = sample_count;
+  key.scissor = effective_scissor;
+  key.blend_plan = plan;
+  key.material_sub_key =
+      HWImageRectBatch::ComputeMaterialSubKey(item.sampler_desc, paint);
+  key.ComputeHash();
+
+  ImageRectBatchItem depth_item = item;
+  depth_item.raw_depth = raw_depth;
+
+  pass->batch_manager.Submit<HWImageRectBatch>(
+      pass->draw_ops, enable_merging_draw_call_ && !needs_dst_copy, key, bounds,
+      [&](HWImageRectBatch* batch) { return batch->TryAppend(depth_item); },
+      [&]() {
+        auto* batch =
+            arena_allocator_->Make<HWImageRectBatch>(key, paint, depth_item);
+        InitNewBatch(batch, effective_scissor, plan, sample_count, raw_depth,
+                     requires_non_overlapping);
+        return batch;
+      });
 }
 
 void HWLayer::AddDraw(HWDraw* draw) {
@@ -144,13 +485,19 @@ void HWLayer::AddDraw(HWDraw* draw) {
   draw->SetColorFormat(GetColorFormat());
   draw->SetColorSpace(GetColorSpace());
 
-  const auto& clip_bounds = state_.CurrentClipBounds();
-  draw->SetScissorBox(clip_bounds);
+  const Rect raw_rect = draw->GetLayerSpaceBounds();
+  bool scissor_promoted = false;
+  const Rect effective_scissor =
+      ResolveEffectiveScissor(raw_rect, &scissor_promoted);
+  if (scissor_promoted) {
+    draw_passes_.back()->batch_manager.RecordScissorPromotion();
+  }
+  draw->SetScissorBox(effective_scissor);
 
   draw->SetClipDraw(state_.LastClipDraw());
 
-  const Rect rect = ClampDrawBounds(draw->GetLayerSpaceBounds());
-  draw->SetLayerSpaceBounds(rect);
+  const Rect rect = ClampDrawBounds(raw_rect);
+  draw->InitBatchBounds(MakeItemBounds(rect));
 
   const bool needs_dst_copy =
       draw->GetDstReadStrategy() == DstReadStrategy::kTextureCopy;
@@ -175,43 +522,20 @@ void HWLayer::AddDraw(HWDraw* draw) {
       // Emulated load must restore the full layer color contents before clip
       // replay runs, otherwise clip-outside pixels remain transparent.
       load_draw->SetScissorBox(Rect::MakeWH(width_, height_));
-      load_draw->SetLayerSpaceBounds(Rect::MakeSize(Vec2{width_, height_}));
+      const Rect full_rect = Rect::MakeSize(Vec2{width_, height_});
+      load_draw->InitBatchBounds(MakeItemBounds(full_rect));
     }
   }
 
-  // Give each logical draw its own depth before it can join a batch.
+  // Give each logical draw its own depth.
   draw->SetClipDepth(state_.GetNextDrawDepth());
-  if (!needs_dst_copy && enable_merging_draw_call_) {
-    if (TryMerge(draw)) {
-      return;
-    }
-  }
 
   auto* current_pass = draw_passes_.back();
   if (current_pass->first_draw_depth == 0) {
     current_pass->first_draw_depth = draw->GetClipDepth();
   }
   current_pass->draw_ops.emplace_back(draw);
-}
-
-bool HWLayer::TryMerge(HWDraw* draw) {
-  auto& draw_ops = draw_passes_.back()->draw_ops;
-  size_t max_count = std::min(draw_ops.size(), size_t(5));
-
-  for (auto it = draw_ops.rbegin(); it != draw_ops.rbegin() + max_count; it++) {
-    auto cadidate = *it;
-    bool merged = cadidate->MergeIfPossible(draw);
-    if (merged) {
-      return true;
-    }
-
-    if (Rect::Intersect(cadidate->GetLayerSpaceBounds(),
-                        draw->GetLayerSpaceBounds())) {
-      break;
-    }
-  }
-
-  return false;
+  current_pass->batch_manager.RecordUnbatchedDraw();
 }
 
 std::optional<DstTextureCopyInfo> HWLayer::BuildDstTextureCopyInfo(
@@ -242,16 +566,33 @@ void HWLayer::AddRectClip(const skity::Rect& local_rect, const Matrix& matrix) {
   state_.SaveClipBounds(transformed_rect);
 }
 
-void HWLayer::Restore() { state_.Restore(); }
+void HWLayer::Restore() {
+  const HWDraw* prev_clip = state_.LastClipDraw();
+  state_.Restore();
+  if (state_.LastClipDraw() != prev_clip && !draw_passes_.empty()) {
+    auto* pass = draw_passes_.back();
+    pass->batch_manager.AdvanceClipEpoch(pass->draw_ops.size());
+  }
+}
 
-void HWLayer::RestoreToCount(int32_t count) { state_.RestoreToCount(count); }
+void HWLayer::RestoreToCount(int32_t count) {
+  const HWDraw* prev_clip = state_.LastClipDraw();
+  state_.RestoreToCount(count);
+  if (state_.LastClipDraw() != prev_clip && !draw_passes_.empty()) {
+    auto* pass = draw_passes_.back();
+    pass->batch_manager.AdvanceClipEpoch(pass->draw_ops.size());
+  }
+}
 
 void HWLayer::FlushPendingClip() {
-  draw_passes_.back()->draw_ops.insert(draw_passes_.back()->draw_ops.end(),
-                                       pending_clip_.begin(),
-                                       pending_clip_.end());
-
+  if (pending_clip_.empty()) {
+    return;
+  }
+  auto* pass = draw_passes_.back();
+  pass->draw_ops.insert(pass->draw_ops.end(), pending_clip_.begin(),
+                        pending_clip_.end());
   pending_clip_.clear();
+  pass->batch_manager.AdvanceClipEpoch(pass->draw_ops.size());
 }
 
 HWDrawState HWLayer::OnPrepare(HWDrawContext* context) {

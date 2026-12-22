@@ -232,22 +232,24 @@ TEST_F(PreparedTextCacheTest, ReplayedBatchMatchesDirectRunAndStaysOwned) {
   ASSERT_EQ(batch.quads.size(), 2u);
   const auto* original = batch.quads.data();
   const auto lookups = Lookups();
-  class AppendingTarget final : public RecordingGlyphDrawTarget {
+  class BorrowingTarget final : public GlyphDrawTarget {
    public:
-    explicit AppendingTarget(const GlyphRect* expected) : expected_(expected) {}
-    bool TryAppendDirect(const DirectGlyphDraw& incoming) override {
-      EXPECT_EQ(incoming.quads.data(), expected_);
-      ++appends;
-      return true;
+    explicit BorrowingTarget(const GlyphRect* expected) : expected_(expected) {}
+    void SubmitAtlas(const GlyphAtlasDraw& op) override {
+      ASSERT_NE(op.quads, nullptr);
+      EXPECT_EQ(op.quads->data(), expected_);
+      ++submits;
     }
-    int appends = 0;
+    void SubmitPath(const Path&, const Paint&, const Matrix&) override {}
+    void SubmitDrawable(const GlyphDrawable&, const Paint&, const Matrix&,
+                        const Matrix&) override {}
+    int submits = 0;
 
    private:
     const GlyphRect* expected_;
-  } appending(original);
-  ASSERT_TRUE(ReplayDirectA8(*atlas, batch, paint, draw, appending));
-  EXPECT_EQ(appending.appends, 1);
-  EXPECT_TRUE(appending.atlas_draws.empty());
+  } borrowing(original);
+  ASSERT_TRUE(ReplayDirectA8(*atlas, batch, paint, draw, borrowing));
+  EXPECT_EQ(borrowing.submits, 1);
 
   for (bool linear : {false, true}) {
     draw.linear_filter = linear;
@@ -255,7 +257,7 @@ TEST_F(PreparedTextCacheTest, ReplayedBatchMatchesDirectRunAndStaysOwned) {
     ASSERT_TRUE(ReplayDirectA8(*atlas, batch, paint, draw, target));
     ASSERT_EQ(target.atlas_draws.size(), 1u);
     const auto& hot = target.atlas_draws.front();
-    EXPECT_EQ(hot.draw->GetTransform(), cold.draw->GetTransform());
+    EXPECT_EQ(hot.params.draw_transform, cold.params.draw_transform);
     EXPECT_EQ(hot.layer_bounds, cold.layer_bounds);
     EXPECT_EQ(hot.blend_mode, cold.blend_mode);
     EXPECT_EQ(hot.has_coverage, cold.has_coverage);
@@ -439,7 +441,10 @@ TEST_F(PreparedTextCacheTest, NoPartialBatchForSpacesOrMultipleGroups) {
   auto before = Lookups();
   Frame();
   EXPECT_EQ(Lookups(), before + 18);
-  EXPECT_EQ(gpu.device()->last_instance_counts().size(), 3u);
+  // Dynamic 4-slot atlas packing merges group 1's single texture and the
+  // trailing group 0 glyph into the second batch ({16, 2} draw calls).
+  EXPECT_EQ(gpu.device()->last_instance_counts(),
+            (std::vector<uint32_t>{16u, 2u}));
 }
 
 TEST_F(PreparedTextCacheTest, NoPublicationOnSamplerOrUploadFailure) {

@@ -19,15 +19,15 @@
 
 #include "src/effect/image_filter_base.hpp"
 #include "src/gpu/gpu_surface_impl.hpp"
+#include "src/graphic/color_transform.hpp"
 #include "src/logging.hpp"
 #include "src/render/auto_canvas.hpp"
 #include "src/render/canvas_state.hpp"
+#include "src/render/hw/batch/hw_image_rect_batch.hpp"
+#include "src/render/hw/batch/hw_text_batch.hpp"
 #include "src/render/hw/coverage/coverage_aa_renderer.hpp"
-#include "src/render/hw/draw/hw_dynamic_coverage_path_draw.hpp"
 #include "src/render/hw/draw/hw_dynamic_path_clip.hpp"
 #include "src/render/hw/draw/hw_dynamic_path_draw.hpp"
-#include "src/render/hw/draw/hw_dynamic_rect_draw.hpp"
-#include "src/render/hw/draw/hw_dynamic_rrect_draw.hpp"
 #include "src/render/hw/draw/wgx_utils.hpp"
 #include "src/render/hw/filters/hw_filters.hpp"
 #include "src/render/hw/hw_blend_plan.hpp"
@@ -647,28 +647,18 @@ void HWCanvas::DrawGlyphsInternal(const GlyphRunInput& input,
   }
 }
 
-bool HWCanvas::TryAppendDirect(const DirectGlyphDraw& draw) {
-  auto* layer = CurrentLayer();
-  if (!layer || layer != root_layer_) {
-    return false;
-  }
-  const auto& caps = surface_->GetGPUContext()->GetGPUDevice()->GetCaps();
-  auto plan = ResolveHWBlendPlan(BlendMode::kSrcOver, true,
-                                 IsPaintSourceOpaque(draw.paint), caps,
-                                 layer->SupportsTextureCopyDstRead());
-  return plan && plan->dst_read_strategy == DstReadStrategy::kNonRequired &&
-         layer->TryAppendDirect(draw, *plan, GetCanvasSampleCount());
-}
-
 void HWCanvas::SubmitAtlas(const GlyphAtlasDraw& operation) {
+  if (!operation.params || !operation.quads || operation.quads->empty()) {
+    return;
+  }
+  auto* layer = CurrentLayer();
   const auto& caps = surface_->GetGPUContext()->GetGPUDevice()->GetCaps();
   auto plan = ResolveHWBlendPlan(operation.blend_mode, operation.has_coverage,
                                  operation.source_opaque, caps,
-                                 CurrentLayer()->SupportsTextureCopyDstRead());
+                                 layer->SupportsTextureCopyDstRead());
   if (!plan.has_value()) {
     plan = ResolveLegacyCoverageBlendPlan(
-        operation.blend_mode, caps,
-        CurrentLayer()->SupportsTextureCopyDstRead());
+        operation.blend_mode, caps, layer->SupportsTextureCopyDstRead());
   }
   const bool requires_non_overlapping_draws =
       !operation.has_coverage &&
@@ -677,12 +667,20 @@ void HWCanvas::SubmitAtlas(const GlyphAtlasDraw& operation) {
   // Keep one draw per atlas batch. Overlapping glyphs within a batch may blend
   // incorrectly with texture-copy destination reads or non-coherent native
   // advanced blending. Per-glyph overlap splitting remains deferred.
-  auto* draw = operation.draw;
-  draw->SetSampleCount(GetCanvasSampleCount());
-  SetupLayerSpaceBoundsForDraw(draw, operation.layer_bounds, Matrix{});
-  draw->SetBlendPlan(*plan);
-  draw->SetRequiresNonOverlappingDraws(requires_non_overlapping_draws);
-  CurrentLayer()->AddDraw(draw);
+  const Rect raw_layer_bounds =
+      layer->CalculateLayerSpaceBounds(operation.layer_bounds, Matrix{});
+  TextBatchItem item;
+  item.draw_transform = operation.params->draw_transform;
+  item.quad_transform = operation.params->quad_transform;
+  item.quads = operation.quads;
+  item.paint = &operation.paint;
+  item.textures = operation.textures;
+  item.sampler = operation.sampler;
+  item.effect = operation.effect;
+  item.is_stroke = operation.is_stroke;
+  item.layer_to_local = operation.layer_to_local;
+  layer->SubmitText(item, raw_layer_bounds, *plan, GetCanvasSampleCount(),
+                    requires_non_overlapping_draws);
 }
 
 void HWCanvas::SubmitPath(const Path& path, const Paint& paint,
@@ -722,7 +720,6 @@ void HWCanvas::DrawPathInternal(const Path& path, const Paint& paint,
 
   auto add_draw = [&](const Path& path, const Paint& paint, bool is_stroke) {
     bool use_gpu_tessellation = enable_gpu_tessellation && !paint.IsAntiAlias();
-    HWDraw* draw = nullptr;
     if (analytical_aa == AnalyticalAAMode::kCoverage) {
       DEBUG_CHECK(!is_stroke);
       // Coverage AA tiles and fixed-point line coordinates are defined in
@@ -732,19 +729,28 @@ void HWCanvas::DrawPathInternal(const Path& path, const Paint& paint,
       Matrix layer_to_physical = layer->GetLayerPhysicalMatrix(Matrix{});
       Matrix physical_to_layer;
       layer_to_physical.Invert(&physical_to_layer);
-      auto* coverage_draw = arena_allocator_->Make<HWDynamicCoveragePathDraw>(
+      auto bounds = is_stroke ? paint.ComputeFastBounds(path.GetBounds())
+                              : path.GetBounds();
+      Rect layer_bounds = layer->CalculateLayerSpaceBounds(bounds, transform);
+      // Coverage can write to every pixel intersecting the geometry bounds.
+      layer_bounds.RoundOut();
+      const auto& caps = surface_->GetGPUContext()->GetGPUDevice()->GetCaps();
+      const bool source_is_opaque = IsPaintSourceOpaque(paint);
+      auto plan = ResolveHWBlendPlan(paint.GetBlendMode(),
+                                     /*has_fragment_mask=*/true,
+                                     source_is_opaque, caps,
+                                     layer->SupportsTextureCopyDstRead());
+      DEBUG_CHECK(plan.has_value());
+      layer->SubmitCoveragePath(
           layer_to_physical * transform, physical_to_layer, path, paint,
+          layer_bounds, *plan, GetCanvasSampleCount(),
           surface_->GetCoverageAAMode() ==
-              CoverageAAMode::kConflationCorrection);
-      // Coverage draws are not mergeable yet. If OnMergeIfPossible() is
-      // implemented, register only the draw retained by HWLayer::AddDraw();
-      // otherwise the renderer would also prepare a merged-away draw.
-      coverage_aa_renderer_->AddDraw(coverage_draw);
-      draw = coverage_draw;
-    } else {
-      draw = arena_allocator_->Make<HWDynamicPathDraw>(
-          transform, path, paint, is_stroke, use_gpu_tessellation);
+              CoverageAAMode::kConflationCorrection,
+          coverage_aa_renderer_.get());
+      return;
     }
+    HWDraw* draw = arena_allocator_->Make<HWDynamicPathDraw>(
+        transform, path, paint, is_stroke, use_gpu_tessellation);
     draw->SetSampleCount(GetCanvasSampleCount());
     auto bounds = is_stroke ? paint.ComputeFastBounds(path.GetBounds())
                             : path.GetBounds();
@@ -856,17 +862,18 @@ void HWCanvas::DrawRectInternal(const Rect& rect, const Paint& paint,
     return;
   }
 
-  auto* draw = arena_allocator_->Make<HWDynamicRectDraw>(
-      transform, rect, paint, layer->GetColorSpace());
-  draw->SetSampleCount(GetCanvasSampleCount());
-  draw->SetLayerSpaceBounds(physical_rect);
-  SetupBlendPlanForDraw(draw, paint);
-  if (draw->GetDstReadStrategy() == DstReadStrategy::kNativeBlend) {
-    const auto& caps = surface_->GetGPUContext()->GetGPUDevice()->GetCaps();
-    draw->SetRequiresNonOverlappingDraws(
-        !caps.supports_native_advanced_blend_coherent);
-  }
-  layer->AddDraw(draw);
+  const auto& caps = surface_->GetGPUContext()->GetGPUDevice()->GetCaps();
+  auto plan = ResolveHWBlendPlan(paint.GetBlendMode(), /*has_fragment_mask=*/false,
+                                 /*source_is_opaque=*/false, caps,
+                                 layer->SupportsTextureCopyDstRead());
+  DEBUG_CHECK(plan.has_value());
+  const bool requires_non_overlapping =
+      plan->dst_read_strategy == DstReadStrategy::kNativeBlend &&
+      !caps.supports_native_advanced_blend_coherent;
+  const bool is_pixel_aligned = rect_stays_rect && IsPixelAligned(physical_rect);
+  layer->SubmitRect(transform, rect, physical_rect, paint, *plan,
+                    GetCanvasSampleCount(), is_pixel_aligned,
+                    requires_non_overlapping);
 }
 
 bool HWCanvas::NeedsFallbackToPathDraw(const RRect& rrect, const Paint& paint,
@@ -928,19 +935,18 @@ void HWCanvas::DrawRRectInternal(const RRect& rrect, const Paint& paint,
   auto* layer = CurrentLayer();
   auto draw_op_handler = [&](const RRect& rrect, const Paint& paint,
                              bool use_stroke) {
-    HWDraw* draw = arena_allocator_->Make<HWDynamicRRectDraw>(
-        transform, rrect, paint, layer->GetScale(), layer->GetColorSpace());
-    if (draw == nullptr) {
-      return;
-    }
-
-    draw->SetSampleCount(GetCanvasSampleCount());
-    auto bounds = use_stroke ? paint.ComputeFastBounds(rrect.GetBounds())
-                             : rrect.GetBounds();
-    SetupLayerSpaceBoundsForDraw(draw, bounds, transform);
-    SetupBlendPlanForDraw(draw, paint,
-                          /*has_fragment_mask=*/true);
-    layer->AddDraw(draw);
+    const auto bounds = use_stroke ? paint.ComputeFastBounds(rrect.GetBounds())
+                                   : rrect.GetBounds();
+    const Rect raw_layer_bounds =
+        layer->CalculateLayerSpaceBounds(bounds, transform);
+    const auto& caps = surface_->GetGPUContext()->GetGPUDevice()->GetCaps();
+    const bool source_is_opaque = IsPaintSourceOpaque(paint);
+    auto plan = ResolveHWBlendPlan(paint.GetBlendMode(),
+                                   /*has_fragment_mask=*/true, source_is_opaque,
+                                   caps, layer->SupportsTextureCopyDstRead());
+    DEBUG_CHECK(plan.has_value());
+    layer->SubmitRRect(transform, rrect, raw_layer_bounds, paint, *plan,
+                       GetCanvasSampleCount());
   };
 
   auto draw_fill = [&]() {
@@ -990,6 +996,110 @@ void HWCanvas::OnDrawImageRect(std::shared_ptr<Image> image, const Rect& src,
 
   Paint work_paint = (paint == nullptr) ? Paint() : *paint;
   work_paint.SetStyle(Paint::kFill_Style);
+
+  auto* layer = CurrentLayer();
+  const Matrix transform = CurrentMatrix();
+  const float img_w = static_cast<float>(image->Width());
+  const float img_h = static_cast<float>(image->Height());
+  const Rect sorted_src = src.MakeSorted();
+  const bool src_in_bounds =
+      img_w > 0.f && img_h > 0.f && sorted_src.Left() >= 0.f &&
+      sorted_src.Top() >= 0.f && sorted_src.Right() <= img_w &&
+      sorted_src.Bottom() <= img_h;
+  const bool fast_path_eligible =
+      !NeesOffScreenLayer(work_paint) && !work_paint.GetPathEffect() &&
+      transform.OnlyScaleAndTranslate() && !transform.HasPersp() &&
+      !sampling.UseCubic() && src_in_bounds &&
+      ColorTransformSteps::Resolve(image->GetColorSpace(),
+                                   layer->GetColorSpace())
+          .IsNoop();
+
+  if (fast_path_eligible) {
+    if (QuickReject(work_paint.ComputeFastBounds(dst))) {
+      return;
+    }
+    const Matrix to_physical = layer->GetLayerPhysicalMatrix(transform);
+    Rect physical_rect;
+    const bool rect_stays_rect = to_physical.MapRect(&physical_rect, dst);
+    const auto analytical_aa = SelectAnalyticalAA(work_paint, transform);
+    const bool is_pixel_aligned =
+        rect_stays_rect && IsPixelAligned(physical_rect);
+
+    if (rect_stays_rect &&
+        (is_pixel_aligned || analytical_aa == AnalyticalAAMode::kNone)) {
+      auto* gpu = surface_->GetGPUContext();
+      std::shared_ptr<GPUTexture> texture;
+      if (image->GetTexture()) {
+        const auto& texture_image = *(image->GetTexture());
+        texture = texture_image->GetGPUTexture();
+      } else if (image->GetPixmap()) {
+        const auto& pixmap_image = *(image->GetPixmap());
+        auto texture_handler = gpu->GetTextureManager()->FindOrCreateTexture(
+            Texture::FormatFromColorType(pixmap_image->GetColorType()),
+            pixmap_image->Width(), pixmap_image->Height(),
+            pixmap_image->GetAlphaType(), pixmap_image);
+        texture_handler->UploadImage(pixmap_image);
+        texture = texture_handler->GetGPUTexture();
+      } else {
+        auto texture_handler = image->GetTextureByContext(gpu);
+        if (texture_handler) {
+          texture = texture_handler->GetGPUTexture();
+        }
+      }
+
+      if (texture != nullptr &&
+          (texture->GetDescriptor().mip_level_count == 1 ||
+           sampling.mipmap == MipmapMode::kNone)) {
+        GPUSamplerDescriptor sampler_desc;
+        sampler_desc.mag_filter = ToGPUFilterMode(sampling.filter);
+        sampler_desc.min_filter = ToGPUFilterMode(sampling.filter);
+        sampler_desc.mipmap_filter =
+            texture->GetDescriptor().mip_level_count == 1
+                ? GPUMipmapMode::kNone
+                : ToGPUMipmapMode(sampling.mipmap);
+        auto sampler = gpu->GetGPUDevice()->CreateSampler(sampler_desc);
+        if (sampler != nullptr) {
+          const auto& caps = gpu->GetGPUDevice()->GetCaps();
+          auto plan = ResolveHWBlendPlan(work_paint.GetBlendMode(),
+                                         /*has_fragment_mask=*/false,
+                                         /*source_is_opaque=*/false, caps,
+                                         layer->SupportsTextureCopyDstRead());
+          DEBUG_CHECK(plan.has_value());
+          const uint32_t sample_count = GetCanvasSampleCount();
+          const bool requires_non_overlapping =
+              plan->dst_read_strategy == DstReadStrategy::kNativeBlend &&
+              !caps.supports_native_advanced_blend_coherent;
+          const bool write_depth =
+              plan->dst_read_strategy == DstReadStrategy::kNonRequired &&
+              (is_pixel_aligned || !work_paint.IsAntiAlias() ||
+               sample_count > 1) &&
+              !work_paint.GetColorFilter() &&
+              (work_paint.GetBlendMode() == BlendMode::kSrc ||
+               (work_paint.GetBlendMode() == BlendMode::kSrcOver &&
+                image->GetAlphaType() == AlphaType::kOpaque_AlphaType &&
+                work_paint.GetAlphaF() >= 1.f));
+
+          ImageRectBatchItem item;
+          item.transform = transform;
+          item.dst_rect = dst;
+          item.uv_rect =
+              Rect::MakeLTRB(src.Left() / img_w, src.Top() / img_h,
+                             src.Right() / img_w, src.Bottom() / img_h);
+          item.texture = std::move(texture);
+          item.sampler = std::move(sampler);
+          item.sampler_desc = sampler_desc;
+          item.alpha = work_paint.GetAlphaF();
+          item.is_unpremul =
+              image->GetAlphaType() == AlphaType::kUnpremul_AlphaType;
+          layer->SubmitImageRect(item, physical_rect, work_paint, *plan,
+                                 sample_count, write_depth,
+                                 requires_non_overlapping);
+          return;
+        }
+      }
+    }
+  }
+
   Matrix local_matrix =
       Matrix::Translate(dst.Left(), dst.Top()) *
       Matrix::Scale(dst.Width() / src.Width(), dst.Height() / src.Height()) *

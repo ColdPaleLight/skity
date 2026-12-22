@@ -241,9 +241,8 @@ void PrecompileTessPathStep(HWDrawStepContext* ctx, const Paint& paint,
 void PrecompileRRectStep(HWDrawStepContext* ctx, const Paint& paint,
                          HWWGSLFragment* fragment) {
   // Precompilation only reads the geometry's shader and layout.
-  const WGSLRRectGeometry::Instance first_instance{};
-  const std::vector<WGSLRRectGeometry::Instance> additional_instances;
-  WGSLRRectGeometry geometry(first_instance, additional_instances);
+  const std::vector<WGSLRRectGeometry::Instance> instances;
+  WGSLRRectGeometry geometry(instances);
   ColorStep step(&geometry, fragment, CoverageType::kNone);
   PrecompileStep(&step, ctx, paint.GetBlendMode(),
                  /*has_fragment_mask=*/true, IsPaintSourceOpaque(paint));
@@ -251,11 +250,23 @@ void PrecompileRRectStep(HWDrawStepContext* ctx, const Paint& paint,
 
 void PrecompileRectStep(HWDrawStepContext* ctx, const Paint& paint,
                         HWWGSLFragment* fragment) {
-  const WGSLRectGeometry::Instance first_instance{};
-  const std::vector<WGSLRectGeometry::Instance> additional_instances;
-  WGSLRectGeometry geometry(first_instance, additional_instances);
-  ColorStep step(&geometry, fragment, CoverageType::kNone);
+  const std::vector<WGSLRectGeometry::Instance> instances;
+  WGSLRectGeometry geometry(instances);
+  ColorStep step(&geometry, fragment, CoverageType::kNone,
+                 /*write_depth=*/false);
   PrecompileStep(&step, ctx, paint.GetBlendMode());
+
+  if (fragment != nullptr &&
+      fragment->GetMainKey() == HWFragmentKeyType::kSolidVertex &&
+      paint.GetColorFilter() == nullptr &&
+      (paint.GetBlendMode() == BlendMode::kSrc ||
+       paint.GetBlendMode() == BlendMode::kClear ||
+       (paint.GetBlendMode() == BlendMode::kSrcOver &&
+        paint.GetFillColor().w >= 1.f))) {
+    ColorStep opaque_step(&geometry, fragment, CoverageType::kNone,
+                          /*write_depth=*/true);
+    PrecompileStep(&opaque_step, ctx, paint.GetBlendMode());
+  }
 }
 
 void PrecompileImageStep(HWDrawStepContext* ctx, const Paint& paint,

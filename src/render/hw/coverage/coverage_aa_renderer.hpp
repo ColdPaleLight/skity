@@ -17,7 +17,7 @@
 namespace skity {
 
 class GPUCommandBuffer;
-class HWDynamicCoveragePathDraw;
+class HWCoveragePathBatch;
 struct HWDrawContext;
 
 class CoverageAARenderer final {
@@ -26,16 +26,14 @@ class CoverageAARenderer final {
 
   void BeginFrame();
 
-  void AddDraw(HWDynamicCoveragePathDraw* draw);
+  void AddBatch(HWCoveragePathBatch* batch);
 
   void PrepareFrame(HWDrawContext* context, GPUCommandBuffer* command_buffer);
 
  private:
   SKITY_DISALLOW_COPY_ASSIGN_AND_MOVE(CoverageAARenderer);
 
-  std::vector<HWDynamicCoveragePathDraw*> draws_;
-  // Keep this in sync when batching adds Paths to a registered draw.
-  size_t tiled_path_count_ = 0;
+  std::vector<HWCoveragePathBatch*> batches_;
   CoverageAAFrameData frame_data_;
   std::vector<CoverageAATileLine> lines_;
   std::vector<uint32_t> line_range_counts_;

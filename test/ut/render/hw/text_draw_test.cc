@@ -15,8 +15,8 @@
 #include <utility>
 #include <vector>
 
+#include "src/render/hw/batch/hw_text_batch.hpp"
 #include "src/render/hw/draw/geometry/wgsl_text_geometry.hpp"
-#include "src/render/hw/draw/hw_dynamic_text_draw.hpp"
 #include "src/render/hw/hw_stage_buffer.hpp"
 #include "src/render/hw/hw_static_buffer.hpp"
 #include "src/render/text/atlas_glyph_run.hpp"
@@ -72,20 +72,34 @@ TEST(HWTextDrawTest, FillAndStrokeMergePreservingInstanceColors) {
         {1, &glyph, Point{0.f, 0.f, 0.f, 1.f}, &position, &position, font},
         paint, {*context.GetAtlasManager(), arena, 1.f, Matrix{}});
     ASSERT_EQ(runs.size(), 2u);
-    auto* first =
-        RecordAtlasGlyphRun(*runs[0], {arena, Matrix{}, Matrix{}, false}).draw;
-    auto* second =
-        RecordAtlasGlyphRun(*runs[1], {arena, Matrix{}, Matrix{}, false}).draw;
-    ASSERT_NE(first, nullptr);
-    ASSERT_NE(second, nullptr);
-    first->SetScissorBox(Rect::MakeWH(32.f, 32.f));
-    second->SetScissorBox(Rect::MakeWH(32.f, 32.f));
+    auto first_rec =
+        RecordAtlasGlyphRun(*runs[0], {arena, Matrix{}, Matrix{}, false});
+    auto second_rec =
+        RecordAtlasGlyphRun(*runs[1], {arena, Matrix{}, Matrix{}, false});
+    ASSERT_FALSE(first_rec.quads.empty());
+    ASSERT_FALSE(second_rec.quads.empty());
     auto plan = ResolveHWBlendPlan(BlendMode::kSrcOver, true, false,
                                    context.device()->GetCaps(), true);
     ASSERT_TRUE(plan.has_value());
+    HWBatchKey key{};
+    key.type = HWBatchType::kText;
+    key.scissor = Rect::MakeWH(32.f, 32.f);
+    key.blend_plan = *plan;
+    key.ComputeHash();
+    TextBatchItem first_item{
+        first_rec.params.draw_transform, first_rec.params.quad_transform,
+        &first_rec.quads, &first_rec.paint, &first_rec.textures,
+        &first_rec.sampler, first_rec.effect, first_rec.is_stroke,
+        first_rec.layer_to_local, 1};
+    TextBatchItem second_item{
+        second_rec.params.draw_transform, second_rec.params.quad_transform,
+        &second_rec.quads, &second_rec.paint, &second_rec.textures,
+        &second_rec.sampler, second_rec.effect, second_rec.is_stroke,
+        second_rec.layer_to_local, 2};
+    auto* first = arena.Make<HWTextBatch>(key, first_item);
+    first->SetScissorBox(Rect::MakeWH(32.f, 32.f));
     first->SetBlendPlan(*plan);
-    second->SetBlendPlan(*plan);
-    ASSERT_TRUE(first->MergeIfPossible(second));
+    ASSERT_TRUE(first->TryAppend(second_item));
 
     HWStageBuffer stage_buffer(context.device());
     HWStaticBuffer static_buffer(context.device());
@@ -127,35 +141,33 @@ TEST(HWTextDrawTest, AdjacentRunsShareOneSourceSpaceReferencePerColorSpan) {
   textures[0] = std::make_shared<FakeGPUTexture>(GPUTextureDescriptor{});
   std::shared_ptr<GPUSampler> sampler =
       std::make_shared<FakeSampler>(GPUSamplerDescriptor{});
-  HWDynamicTextDraw draw(Matrix{}, Matrix{}, quads, Paint{}, textures, sampler,
-                         TextAtlasEffect::kA8Coverage, false);
-  draw.SetDirectAppendEnabled(true);
+  const Paint base_paint;
+  TextBatchItem base_item{Matrix{}, Matrix{}, &quads, &base_paint, &textures,
+                          &sampler, TextAtlasEffect::kA8Coverage, false,
+                          std::nullopt, 1};
+  HWTextBatch batch(HWBatchKey{}, base_item);
 
   // Use a private space so only this test holds references to it.
   auto space = std::make_shared<const ColorSpace>(*ColorSpace::DisplayP3());
   Paint paint;
   paint.SetColor4f(Colors::kRed, space);
   const auto owners = space.use_count();
-  AtlasGlyphDrawParams params{};
-  const DirectGlyphDraw incoming{params, quads, paint, textures, sampler};
-  ASSERT_TRUE(draw.TryAppendDirect(incoming));
-  ASSERT_TRUE(draw.TryAppendDirect(incoming));
-  {
-    HWDynamicTextDraw other(Matrix{}, Matrix{}, quads, paint, textures, sampler,
-                            TextAtlasEffect::kA8Coverage, false);
-    ASSERT_TRUE(draw.MergeIfPossible(&other));
-  }
+  TextBatchItem incoming{Matrix{}, Matrix{}, &quads, &paint, &textures,
+                         &sampler, TextAtlasEffect::kA8Coverage, false,
+                         std::nullopt, 2};
+  ASSERT_TRUE(batch.TryAppend(incoming));
+  ASSERT_TRUE(batch.TryAppend(incoming));
+  ASSERT_TRUE(batch.TryAppend(incoming));
   EXPECT_EQ(space.use_count(), owners + 1);
 
   paint.SetAlphaF(0.5f);
-  ASSERT_TRUE(draw.TryAppendDirect(incoming));
+  ASSERT_TRUE(batch.TryAppend(incoming));
   paint.SetAlphaF(1.f);
-  ASSERT_TRUE(draw.TryAppendDirect(incoming));
+  ASSERT_TRUE(batch.TryAppend(incoming));
   EXPECT_EQ(space.use_count(), owners + 3);
 }
 
-static void CheckMergedColors(bool direct,
-                              const std::shared_ptr<const ColorSpace>& target) {
+static void CheckMergedColors(const std::shared_ptr<const ColorSpace>& target) {
   FakeGPUContext gpu;
   ASSERT_TRUE(gpu.Init());
   ArenaAllocator arena;
@@ -170,43 +182,33 @@ static void CheckMergedColors(bool direct,
   std::vector<GlyphRect> quads = {
       {Vec4{0.f, 0.f, 8.f, 8.f}, Vec2{0.f, 0.f}, Vec2{1.f, 1.f}},
       {Vec4{9.f, 0.f, 17.f, 8.f}, Vec2{2.f, 3.f}, Vec2{4.f, 5.f}}};
-  auto make_draw = [&](const Paint& paint, float x) {
-    auto* draw = arena.Make<HWDynamicTextDraw>(
-        Matrix{}, Matrix::Translate(x, 0.f), quads, paint, textures, sampler,
-        TextAtlasEffect::kA8Coverage, false);
-    draw->SetScissorBox(Rect::MakeWH(32.f, 32.f));
-    draw->SetClipDepth(0);
-    draw->SetBlendPlan(*plan);
-    return draw;
-  };
   Paint paints[2];
   const Color4f color{0.8f, 0.3f, 0.5f, 0.7f};
   paints[0].SetColor4f(color, ColorSpace::DisplayP3());
   paints[1].SetColor4f(color, ColorSpace::SRGB());
-  auto* draw = make_draw(paints[0], 1.f);
-  if (direct) {
-    AtlasGlyphDrawParams params{};
-    params.quad_transform = Matrix::Translate(12.f, 0.f);
-    const DirectGlyphDraw incoming{params, quads, paints[1], textures, sampler};
-    EXPECT_FALSE(draw->TryAppendDirect(incoming));
-    draw->SetDirectAppendEnabled(true);
-    textures[1] = gpu.device()->CreateTexture(desc);
-    EXPECT_FALSE(draw->TryAppendDirect(incoming));
-    textures[1].reset();
-    auto saved = sampler;
-    sampler = std::make_shared<FakeSampler>(GPUSamplerDescriptor{});
-    EXPECT_FALSE(draw->TryAppendDirect(incoming));
-    sampler = saved;
-    params.draw_transform = Matrix::Scale(1.5f, 1.f);
-    EXPECT_FALSE(draw->TryAppendDirect(incoming));
-    params.draw_transform = Matrix{};
-    ASSERT_TRUE(draw->TryAppendDirect(incoming));
-    params.quad_transform = Matrix{};
-    ASSERT_TRUE(draw->TryAppendDirect(incoming));
-  } else {
-    ASSERT_TRUE(draw->MergeIfPossible(make_draw(paints[1], 12.f)));
-    ASSERT_TRUE(draw->MergeIfPossible(make_draw(paints[1], 0.f)));
-  }
+
+  TextBatchItem first_item{Matrix{}, Matrix::Translate(1.f, 0.f), &quads,
+                           &paints[0], &textures, &sampler,
+                           TextAtlasEffect::kA8Coverage, false, std::nullopt,
+                           1};
+  auto* draw = arena.Make<HWTextBatch>(HWBatchKey{}, first_item);
+  draw->SetScissorBox(Rect::MakeWH(32.f, 32.f));
+  draw->SetClipDepth(0);
+  draw->SetBlendPlan(*plan);
+
+  TextBatchItem incoming{Matrix{}, Matrix::Translate(12.f, 0.f), &quads,
+                         &paints[1], &textures, &sampler,
+                         TextAtlasEffect::kA8Coverage, false, std::nullopt, 2};
+  auto saved = sampler;
+  sampler = std::make_shared<FakeSampler>(GPUSamplerDescriptor{});
+  EXPECT_FALSE(draw->TryAppend(incoming));
+  sampler = saved;
+  incoming.draw_transform.SetPersp0(0.001f);
+  EXPECT_FALSE(draw->TryAppend(incoming));
+  incoming.draw_transform = Matrix{};
+  ASSERT_TRUE(draw->TryAppend(incoming));
+  incoming.quad_transform = Matrix{};
+  ASSERT_TRUE(draw->TryAppend(incoming));
   quads.clear();
 
   HWStageBuffer stage(gpu.device());
@@ -240,13 +242,13 @@ static void CheckMergedColors(bool direct,
 }
 
 TEST(HWTextDrawTest, MergedGlyphsResolveEachSourceSpaceAtSubmission) {
-  CheckMergedColors(false, ColorSpace::SRGBLinear());
-  CheckMergedColors(false, ColorSpace::DisplayP3());
+  CheckMergedColors(ColorSpace::SRGBLinear());
+  CheckMergedColors(ColorSpace::DisplayP3());
 }
 
-TEST(HWTextDrawTest, DirectAppendChecksBindingsBeforeWritingInstances) {
-  CheckMergedColors(true, ColorSpace::SRGBLinear());
-  CheckMergedColors(true, ColorSpace::DisplayP3());
+TEST(HWTextDrawTest, TryAppendChecksBindingsBeforeWritingInstances) {
+  CheckMergedColors(ColorSpace::SRGBLinear());
+  CheckMergedColors(ColorSpace::DisplayP3());
 }
 
 TEST(HWTextDrawTest, DirectAppendHonorsMergingClipsAndDrawOrder) {
@@ -261,14 +263,15 @@ TEST(HWTextDrawTest, DirectAppendHonorsMergingClipsAndDrawOrder) {
   enum Case {
     kDisabled,
     kAdjacent,
-    kScissor,
+    kScissorContained,
+    kScissorClipping,
     kClip,
     kDisjoint,
     kOverlap,
     kLayer
   };
-  for (auto test :
-       {kDisabled, kAdjacent, kScissor, kClip, kDisjoint, kOverlap, kLayer}) {
+  for (auto test : {kDisabled, kAdjacent, kScissorContained, kScissorClipping,
+                    kClip, kDisjoint, kOverlap, kLayer}) {
     SCOPED_TRACE(test);
     FakeGPUContext context;
     ASSERT_TRUE(context.Init());
@@ -283,8 +286,10 @@ TEST(HWTextDrawTest, DirectAppendHonorsMergingClipsAndDrawOrder) {
         canvas->SaveLayer(Rect::MakeWH(128, 128), paint);
       }
       canvas->DrawTextBlob(blob, 30, 60, paint);
-      if (test == kScissor) {
+      if (test == kScissorContained) {
         canvas->ClipRect(Rect::MakeWH(100, 100));
+      } else if (test == kScissorClipping) {
+        canvas->ClipRect(Rect::MakeWH(45, 100));
       } else if (test == kClip) {
         Path path;
         path.AddCircle(42, 55, 35);
@@ -301,7 +306,7 @@ TEST(HWTextDrawTest, DirectAppendHonorsMergingClipsAndDrawOrder) {
       canvas->Flush();
       surface->Flush();
       const auto counts = context.device()->last_instance_counts();
-      if (test == kAdjacent) {
+      if (test == kAdjacent || test == kScissorContained) {
         EXPECT_EQ(counts, std::vector<uint32_t>{4});
       } else if (test == kLayer) {
         // The sublayer may batch both runs, but must not cache root quads.
@@ -309,7 +314,7 @@ TEST(HWTextDrawTest, DirectAppendHonorsMergingClipsAndDrawOrder) {
         EXPECT_EQ(counts.front(), 4u);
         EXPECT_EQ(context.GetAtlasManager()->GetPreparedTextCache().BytesUsed(),
                   0u);
-      } else if (test == kDisabled || test == kScissor) {
+      } else if (test == kDisabled || test == kScissorClipping) {
         EXPECT_EQ(counts, (std::vector<uint32_t>{2, 2}));
       } else if (test == kDisjoint) {
         ASSERT_FALSE(counts.empty());
@@ -452,15 +457,15 @@ TEST(HWTextDrawTest, SnapshotsShaderLocalMatrix) {
       auto plan = ResolveHWBlendPlan(BlendMode::kSrcOver, true, false,
                                      context.device()->GetCaps(), true);
       ASSERT_TRUE(plan.has_value());
-      std::vector<HWDynamicTextDraw*> draws;
+      std::vector<HWTextBatch*> draws;
       for (const auto& matrix : matrices) {
         paint.GetShader()->SetLocalMatrix(matrix);
         std::vector<GlyphRect> glyph_rects;
         glyph_rects.emplace_back(Vec4{0.f, 0.f, 16.f, 16.f}, Vec2{0.f, 0.f},
                                  Vec2{16.f, 16.f});
-        auto* draw = arena.Make<HWDynamicTextDraw>(
-            Matrix{}, Matrix{}, glyph_rects, paint, textures, sampler, effect,
-            false, Matrix{});
+        TextBatchItem item{Matrix{}, Matrix{}, &glyph_rects, &paint, &textures,
+                           &sampler, effect, false, Matrix{}, 1};
+        auto* draw = arena.Make<HWTextBatch>(HWBatchKey{}, item);
         draw->SetScissorBox(Rect::MakeWH(32.f, 32.f));
         draw->SetClipDepth(0);
         draw->SetBlendPlan(*plan);

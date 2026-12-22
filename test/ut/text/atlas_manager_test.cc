@@ -8,7 +8,7 @@
 #include <limits>
 #include <numeric>
 
-#include "src/render/hw/draw/hw_dynamic_text_draw.hpp"
+#include "src/render/hw/batch/hw_text_batch.hpp"
 #include "src/render/text/atlas_glyph_run.hpp"
 #include "test/ut/gpu/fake_gpu_context.hpp"
 #include "test/ut/text/glyph_test_typeface.hpp"
@@ -409,7 +409,40 @@ TEST(AtlasManagerTest, ArenaCanOutliveItsGPUContext) {
     FakeGPUContext gpu;
     ASSERT_TRUE(gpu.Init());
     Font font(TileFace(1), 20);
-    ASSERT_EQ(Page(1).Record(*gpu.GetAtlasManager(), arena, font), 1u);
+    Paint paint;
+    const GlyphID id = 0;
+    const float pos = 0.f;
+    auto runs = GlyphRunBuilder::Build(
+        {1, &id, Point{0, 0, 0, 1}, &pos, &pos, font}, paint,
+        {*gpu.GetAtlasManager(), arena, 1.f, Matrix{}});
+    ASSERT_EQ(runs.size(), 1u);
+    class ArenaTarget final : public GlyphDrawTarget {
+     public:
+      explicit ArenaTarget(ArenaAllocator& arena) : arena_(arena) {}
+      void SubmitAtlas(const GlyphAtlasDraw& op) override {
+        TextBatchItem item{op.params->draw_transform,
+                           op.params->quad_transform,
+                           op.quads,
+                           &op.paint,
+                           op.textures,
+                           op.sampler,
+                           op.effect,
+                           op.is_stroke,
+                           op.layer_to_local,
+                           1};
+        arena_.Make<HWTextBatch>(HWBatchKey{}, item);
+        ++count;
+      }
+      void SubmitPath(const Path&, const Paint&, const Matrix&) override {}
+      void SubmitDrawable(const GlyphDrawable&, const Paint&, const Matrix&,
+                          const Matrix&) override {}
+      size_t count = 0;
+
+     private:
+      ArenaAllocator& arena_;
+    } target(arena);
+    runs.front()->Record({arena, Matrix{}, Matrix{}, false}, target);
+    ASSERT_EQ(target.count, 1u);
     auto& atlas = *gpu.GetAtlasManager()->GetAtlas(AtlasFormat::A8);
     ASSERT_EQ(atlas.GroupPinCount(0), 1u);
     texture = atlas.GetGPUTexture(0)[0];
@@ -548,22 +581,36 @@ TEST(AtlasManagerTest, DirectAppendBorrowsBindingsAndDrawOwnsSnapshot) {
   builder.Append(glyph.region, GlyphFormat::A8, Rect::MakeWH(10, 10));
   auto batches = builder.TakeBatches();
   ASSERT_EQ(batches.size(), 1u);
-  batches.front().direct_a8 = true;
   TestAtlasRun run(atlas, std::move(batches.front()));
   GlyphDrawContext context{arena, {}, {}, false};
 
-  class Target final : public RecordingGlyphDrawTarget {
+  class Target final : public GlyphDrawTarget {
    public:
     explicit Target(Atlas& atlas) : atlas_(atlas) {}
-    bool TryAppendDirect(const DirectGlyphDraw& incoming) override {
+    void SubmitAtlas(const GlyphAtlasDraw& op) override {
       const auto& textures = atlas_.GetGPUTexture(0);
-      const auto& sampler = atlas_.GetGPUSampler(0, incoming.params.filter);
-      EXPECT_EQ(&incoming.textures, &textures);
-      EXPECT_EQ(&incoming.sampler, &sampler);
-      return !atlas_draws.empty() &&
-             static_cast<HWDynamicTextDraw*>(atlas_draws.back().draw)
-                 ->TryAppendDirect(incoming);
+      const auto& sampler = atlas_.GetGPUSampler(0, op.params->filter);
+      EXPECT_EQ(op.textures, &textures);
+      EXPECT_EQ(op.sampler, &sampler);
+      TextBatchItem item{op.params->draw_transform,
+                         op.params->quad_transform,
+                         op.quads,
+                         &op.paint,
+                         op.textures,
+                         op.sampler,
+                         op.effect,
+                         op.is_stroke,
+                         op.layer_to_local,
+                         1};
+      if (!batches.empty() && batches.back()->TryAppend(item)) {
+        return;
+      }
+      batches.push_back(std::make_unique<HWTextBatch>(HWBatchKey{}, item));
     }
+    void SubmitPath(const Path&, const Paint&, const Matrix&) override {}
+    void SubmitDrawable(const GlyphDrawable&, const Paint&, const Matrix&,
+                        const Matrix&) override {}
+    std::vector<std::unique_ptr<HWTextBatch>> batches;
 
    private:
     Atlas& atlas_;
@@ -571,17 +618,16 @@ TEST(AtlasManagerTest, DirectAppendBorrowsBindingsAndDrawOwnsSnapshot) {
 
   ASSERT_TRUE(run.RecordChecked(context, target));
   ASSERT_TRUE(run.RecordChecked(context, target));
-  ASSERT_EQ(target.atlas_draws.size(), 1u);
+  ASSERT_EQ(target.batches.size(), 1u);
   ASSERT_EQ(atlas.GetGPUTexture(0)[1], nullptr);
 
-  // Populating another slot changes the binding array, even when replaying
-  // the same glyph. The first draw must still have its original bindings.
+  // Populating another slot in Atlas's array must not mutate the first batch's
+  // captured texture bindings; dynamic packing still reuses slot 0 safely.
   Fill(atlas, font, 5);
   ASSERT_TRUE(run.RecordChecked(context, target));
   ASSERT_NE(atlas.GetGPUTexture(0)[1], nullptr);
-  ASSERT_EQ(target.atlas_draws.size(), 2u);
-  ASSERT_TRUE(run.RecordChecked(context, target));
-  EXPECT_EQ(target.atlas_draws.size(), 2u);
+  EXPECT_EQ(target.batches.front()->GetGeometryData().textures[1], nullptr);
+  EXPECT_EQ(target.batches.front()->GetBatchInstanceCount(), 3u);
 }
 
 TEST(AtlasManagerTest, MissingUsedTextureOrSamplerSkipsDraw) {

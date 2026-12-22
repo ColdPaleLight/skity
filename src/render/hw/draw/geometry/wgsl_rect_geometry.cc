@@ -14,31 +14,29 @@
 namespace skity {
 
 static_assert(sizeof(Rect) == 4 * sizeof(float));
-static_assert(sizeof(WGSLRectGeometry::Instance) == 56);
+static_assert(sizeof(WGSLRectGeometry::GPUInstance) == 60);
 
-WGSLRectGeometry::WGSLRectGeometry(
-    const Instance& first_instance,
-    const std::vector<Instance>& additional_instances)
-    : HWWGSLGeometry(Flags::kSnippet),
-      first_instance_(first_instance),
-      additional_instances_(additional_instances) {}
+WGSLRectGeometry::WGSLRectGeometry(const std::vector<Instance>& instances)
+    : HWWGSLGeometry(Flags::kSnippet), instances_(instances) {}
 
 std::vector<GPUVertexBufferLayout> WGSLRectGeometry::GetBufferLayout() {
   return {
       {sizeof(Vec4),
        GPUVertexStepMode::kVertex,
        {{GPUVertexFormat::kFloat32x4, 0, 0}}},
-      {sizeof(Instance),
+      {sizeof(GPUInstance),
        GPUVertexStepMode::kInstance,
-       {{GPUVertexFormat::kFloat32x4, offsetof(Instance, rect), 1},
-        {GPUVertexFormat::kFloat32x4, offsetof(Instance, transform0), 2},
-        {GPUVertexFormat::kFloat32x2, offsetof(Instance, transform1), 3},
-        {GPUVertexFormat::kFloat32x4, offsetof(Instance, color), 4}}},
+       {{GPUVertexFormat::kFloat32x4, offsetof(GPUInstance, rect), 1},
+        {GPUVertexFormat::kFloat32x4, offsetof(GPUInstance, transform0), 2},
+        {GPUVertexFormat::kFloat32x3, offsetof(GPUInstance, transform1_and_z),
+         3},
+        {GPUVertexFormat::kFloat32x4, offsetof(GPUInstance, color), 4}}},
   };
 }
 
 void WGSLRectGeometry::WriteVSFunctionsAndStructs(std::stringstream& ss) const {
   ss << CommonVertexWGSL();
+  ss << CommonVertexWithDepthWGSL();
 }
 
 void WGSLRectGeometry::WriteVSUniforms(std::stringstream& ss) const {
@@ -51,7 +49,7 @@ struct VSInput {
   @location(0) corner: vec4<f32>,
   @location(1) rect: vec4<f32>,
   @location(2) transform0: vec4<f32>,
-  @location(3) transform1: vec2<f32>,
+  @location(3) transform1_and_z: vec3<f32>,
   @location(4) color: vec4<f32>,
 };
 )";
@@ -66,8 +64,9 @@ void WGSLRectGeometry::WriteVSMain(std::stringstream& ss) const {
       vec4<f32>(input.transform0.xy, 0.0, 0.0),
       vec4<f32>(input.transform0.zw, 0.0, 0.0),
       vec4<f32>(0.0, 0.0, 1.0, 0.0),
-      vec4<f32>(input.transform1, 0.0, 1.0));
-  output.pos = get_vertex_position(local_pos, rect_slot);
+      vec4<f32>(input.transform1_and_z.xy, 0.0, 1.0));
+  output.pos = get_vertex_position_with_depth(
+      local_pos, input.transform1_and_z.z, rect_slot);
 )";
 }
 
@@ -76,7 +75,7 @@ void WGSLRectGeometry::PrepareCMD(Command* cmd, HWDrawContext* context,
                                   Command*) {
   SKITY_TRACE_EVENT(WGSLRectGeometry_PrepareCMD);
 
-  if (!UploadCommonInfo(cmd, context, transform, clip_depth)) {
+  if (instances_.empty() || !UploadCommonInfo(cmd, context, transform, clip_depth)) {
     return;
   }
 
@@ -85,14 +84,20 @@ void WGSLRectGeometry::PrepareCMD(Command* cmd, HWDrawContext* context,
   cmd->index_count = cmd->index_buffer.range / sizeof(uint32_t);
 
   auto* stage_buffer = context->stageBuffer;
-  stage_buffer->BeginWritingInstance(
-      (1 + additional_instances_.size()) * sizeof(Instance), alignof(Instance));
-  stage_buffer->AppendInstance<Instance>(first_instance_);
-  for (const auto& instance : additional_instances_) {
-    stage_buffer->AppendInstance<Instance>(instance);
+  stage_buffer->BeginWritingInstance(instances_.size() * sizeof(GPUInstance),
+                                     alignof(GPUInstance));
+  for (const auto& instance : instances_) {
+    const float z =
+        instance.raw_depth > 0
+            ? HWDraw::NormalizeDrawDepth(instance.raw_depth,
+                                         context->total_clip_depth)
+            : clip_depth;
+    stage_buffer->AppendInstance<GPUInstance>(
+        instance.rect, instance.transform0,
+        Vec3{instance.transform1.x, instance.transform1.y, z}, instance.color);
   }
   cmd->instance_buffer = stage_buffer->EndWritingInstance();
-  cmd->instance_count = cmd->instance_buffer.range / sizeof(Instance);
+  cmd->instance_count = cmd->instance_buffer.range / sizeof(GPUInstance);
 }
 
 }  // namespace skity

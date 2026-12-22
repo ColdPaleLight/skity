@@ -4,6 +4,8 @@
 
 #include "src/render/text/text_transform.hpp"
 
+#include "src/logging.hpp"
+
 namespace skity {
 
 void Matrix22::QRDecompose(Matrix22* q, Matrix22* r) const {
@@ -34,6 +36,31 @@ void Matrix22::MapPoints(Vec2* dst, const Vec2* src, int count) const {
   for (int i = 0; i < count; ++i) {
     dst[i] = (*this) * src[i];
   }
+}
+
+Matrix CalcTextTransform(const Matrix& canvas_transform,
+                         const Matrix& text_transform) {
+  // Only support linear text transforms for now
+  if (canvas_transform.GetScaleX() == text_transform.GetScaleX() &&
+      canvas_transform.GetScaleY() == text_transform.GetScaleY() &&
+      canvas_transform.GetSkewX() == text_transform.GetSkewX() &&
+      canvas_transform.GetSkewY() == text_transform.GetSkewY()) {
+    const Vec2 origin{0, 0};
+    Vec2 dst_canvas{0, 0};
+    Vec2 dst_text{0, 0};
+    canvas_transform.MapPoints(&dst_canvas, &origin, 1);
+    text_transform.MapPoints(&dst_text, &origin, 1);
+    return Matrix::Translate(dst_text.x - dst_canvas.x,
+                             dst_text.y - dst_canvas.y);
+  }
+
+  // TODO(jingle) Add debug check to detect general transforms
+  DEBUG_CHECK(false);
+  return Matrix{};
+}
+
+Matrix CalcTextSDFTransform(const Matrix& transform, float scale) {
+  return transform * Matrix::Scale(1.f / scale, 1.f / scale);
 }
 
 }  // namespace skity

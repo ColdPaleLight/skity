@@ -5,6 +5,7 @@
 #ifndef SRC_RENDER_HW_DRAW_GEOMETRY_WGSL_RECT_GEOMETRY_HPP
 #define SRC_RENDER_HW_DRAW_GEOMETRY_WGSL_RECT_GEOMETRY_HPP
 
+#include <cstdint>
 #include <skity/geometry/rect.hpp>
 #include <skity/geometry/vector.hpp>
 #include <vector>
@@ -20,10 +21,17 @@ class WGSLRectGeometry : public HWWGSLGeometry {
     Vec4 transform0;
     Vec2 transform1;
     Vec4 color;
+    uint32_t raw_depth = 0;
   };
 
-  WGSLRectGeometry(const Instance& first_instance,
-                   const std::vector<Instance>& additional_instances);
+  struct GPUInstance {
+    Rect rect;
+    Vec4 transform0;
+    Vec3 transform1_and_z;
+    Vec4 color;
+  };
+
+  explicit WGSLRectGeometry(const std::vector<Instance>& instances);
 
   static std::vector<GPUVertexBufferLayout> GetBufferLayout();
 
@@ -40,8 +48,7 @@ class WGSLRectGeometry : public HWWGSLGeometry {
                   float clip_depth, Command* stencil_cmd) override;
 
  private:
-  const Instance& first_instance_;
-  const std::vector<Instance>& additional_instances_;
+  const std::vector<Instance>& instances_;
 };
 
 }  // namespace skity

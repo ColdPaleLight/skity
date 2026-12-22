@@ -29,14 +29,24 @@ class WGSLRRectGeometry : public HWWGSLGeometry {
     Vec4 transform0;
     Vec2 transform1;
     Vec4 color;
+    uint32_t raw_depth = 0;
+  };
+
+  struct GPUInstance {
+    Rect rect;
+    Vec2 radii;
+    Vec2 stroke;
+    Vec4 j;
+    Vec4 transform0;
+    Vec3 transform1_and_z;
+    Vec4 color;
   };
 
   static Instance MakeInstance(
       const Matrix& transform, const RRect& rrect, const Paint& paint,
       Vec2 scale, const std::shared_ptr<const ColorSpace>& target_space);
 
-  WGSLRRectGeometry(const Instance& first_instance,
-                    const std::vector<Instance>& additional_instances);
+  explicit WGSLRRectGeometry(const std::vector<Instance>& instances);
 
   ~WGSLRRectGeometry() override = default;
 
@@ -72,8 +82,7 @@ class WGSLRRectGeometry : public HWWGSLGeometry {
   static GPUBufferView CreateIndexBufferView(HWStageBuffer* stage_bufer);
 
  private:
-  const Instance& first_instance_;
-  const std::vector<Instance>& additional_instances_;
+  const std::vector<Instance>& instances_;
 };
 
 }  // namespace skity

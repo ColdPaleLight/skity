@@ -30,7 +30,8 @@ struct HWGeometryKeyType {
     kFilter = 9,
     kCoverageAA = 10,
     kRect = 11,
-    kLast = kRect,
+    kImageRect = 12,
+    kLast = kImageRect,
   };
 };
 static_assert(HWGeometryKeyType::Value::kLast < 0xFF);
@@ -49,7 +50,8 @@ struct HWGeometryFSKeyType {
     kTextSDF = kFragmentOnlyStart + 2,
     kTextColor = kFragmentOnlyStart + 3,
     kTextColorSwizzleRB = kFragmentOnlyStart + 4,
-    kLast = kTextColorSwizzleRB,
+    kImageRect = kFragmentOnlyStart + 5,
+    kLast = kImageRect,
   };
 };
 static_assert(HWGeometryKeyType::Value::kLast <

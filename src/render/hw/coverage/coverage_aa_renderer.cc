@@ -9,8 +9,8 @@
 #include "src/gpu/gpu_device.hpp"
 #include "src/gpu/gpu_texture.hpp"
 #include "src/logging.hpp"
+#include "src/render/hw/batch/hw_coverage_path_batch.hpp"
 #include "src/render/hw/coverage/coverage_aa_line_encoder.hpp"
-#include "src/render/hw/draw/hw_dynamic_coverage_path_draw.hpp"
 
 namespace skity {
 
@@ -18,15 +18,13 @@ CoverageAARenderer::CoverageAARenderer()
     : path_tiler_(std::make_unique<CoverageAAPathTiler>(
           frame_data_.tiles, lines_, line_range_counts_)) {}
 
-void CoverageAARenderer::AddDraw(HWDynamicCoveragePathDraw* draw) {
-  draws_.push_back(draw);
-  tiled_path_count_ += draw->GetPathGroups().size();
-  draw->SetCoverageAAFrameData(&frame_data_);
+void CoverageAARenderer::AddBatch(HWCoveragePathBatch* batch) {
+  batches_.push_back(batch);
+  batch->SetCoverageAAFrameData(&frame_data_);
 }
 
 void CoverageAARenderer::BeginFrame() {
-  draws_.clear();
-  tiled_path_count_ = 0;
+  batches_.clear();
   frame_data_.Reset();
   lines_.clear();
   line_range_counts_.clear();
@@ -35,22 +33,26 @@ void CoverageAARenderer::BeginFrame() {
 void CoverageAARenderer::PrepareFrame(HWDrawContext* context,
                                       GPUCommandBuffer* command_buffer) {
   if (context == nullptr || command_buffer == nullptr ||
-      context->gpuContext == nullptr || draws_.empty() ||
+      context->gpuContext == nullptr || batches_.empty() ||
       context->gpuContext->GetGPUDevice() == nullptr) {
     return;
   }
 
   DEBUG_CHECK(frame_data_.tiled_paths.empty());
-  frame_data_.tiled_paths.reserve(tiled_path_count_);
-  for (auto* draw : draws_) {
-    // Keep each draw's tiled paths and tiles contiguous. The geometry uses the
-    // first and last tiled paths to derive the draw's complete tile span.
+  size_t total_path_count = 0;
+  for (const auto* batch : batches_) {
+    total_path_count += batch->GetPathGroups().size();
+  }
+  frame_data_.tiled_paths.reserve(total_path_count);
+  for (auto* batch : batches_) {
+    // Keep each batch's tiled paths and tiles contiguous. The geometry uses the
+    // first and last tiled paths to derive the batch's complete tile span.
     size_t offset = frame_data_.tiled_paths.size();
-    for (const auto& group : draw->GetPathGroups()) {
+    for (const auto& group : batch->GetPathGroups()) {
       frame_data_.tiled_paths.push_back(path_tiler_->Tile(
-          group.item, group.transform, &draw->GetScissorBox()));
+          group.item, group.transform, &batch->GetScissorBox()));
     }
-    draw->SetTiledPathRange(offset, frame_data_.tiled_paths.size() - offset);
+    batch->SetTiledPathRange(offset, frame_data_.tiled_paths.size() - offset);
   }
 
   auto* device = context->gpuContext->GetGPUDevice();

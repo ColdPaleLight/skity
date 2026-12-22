@@ -10,7 +10,7 @@
 #include <limits>
 #include <vector>
 
-#include "src/render/hw/draw/hw_dynamic_text_draw.hpp"
+#include "src/render/hw/batch/hw_text_batch.hpp"
 #include "src/render/text/atlas/atlas_manager.hpp"
 #include "test/ut/gpu/fake_gpu_context.hpp"
 #include "test/ut/text/emoji_test_glyph.hpp"
@@ -89,7 +89,7 @@ TEST_P(TransformedMaskBearingTest,
         ASSERT_EQ(runs.size(), 1u);
         const auto operation = test::RecordAtlasGlyphRun(
             *runs[0], {arena, Matrix{}, transform, false});
-        ASSERT_NE(operation.draw, nullptr);
+        ASSERT_FALSE(operation.quads.empty());
         EXPECT_NEAR(operation.layer_bounds.Left(), expected.Left(), 0.001f);
         EXPECT_NEAR(operation.layer_bounds.Top(), expected.Top(), 0.001f);
         EXPECT_NEAR(operation.layer_bounds.Right(), expected.Right(), 0.001f);
@@ -224,16 +224,21 @@ TEST(TransformedMaskGlyphRunTest, MergesTextDrawsWithSamePerspectiveTransform) {
   perspective.SetPersp0(0.002f);
   Matrix transform = Matrix::Translate(120.f, 80.f) * perspective *
                      Matrix::RotateDeg(-35.f, Vec3{1.f, 0.f, 0.f});
-  HWDynamicTextDraw first_draw(transform, Matrix{}, MakeGlyphRects(), Paint{},
-                               {}, nullptr, TextAtlasEffect::kColor, false);
-  HWDynamicTextDraw second_draw(transform, Matrix{}, MakeGlyphRects(), Paint{},
-                                {}, nullptr, TextAtlasEffect::kColor, false);
-  first_draw.SetLayerSpaceBounds(Rect::MakeLTRB(0.f, 0.f, 10.f, 10.f));
-  second_draw.SetLayerSpaceBounds(Rect::MakeLTRB(20.f, 20.f, 30.f, 30.f));
+  const auto quads = MakeGlyphRects();
+  const Paint paint;
+  TextBatchItem first_item{transform, Matrix{}, &quads, &paint, nullptr,
+                           nullptr,   TextAtlasEffect::kColor, false,
+                           std::nullopt, 1};
+  TextBatchItem second_item{transform, Matrix{}, &quads, &paint, nullptr,
+                            nullptr,   TextAtlasEffect::kColor, false,
+                            std::nullopt, 2};
+  HWTextBatch batch(HWBatchKey{}, first_item);
+  batch.InitBatchBounds({Rect::MakeLTRB(0.f, 0.f, 10.f, 10.f), ~uint64_t{0}});
 
-  EXPECT_TRUE(first_draw.MergeIfPossible(&second_draw));
-  EXPECT_EQ(first_draw.GetLayerSpaceBounds(),
-            Rect::MakeLTRB(0.f, 0.f, 30.f, 30.f));
+  EXPECT_TRUE(batch.TryAppend(second_item));
+  batch.MutableBatchBounds().Add(
+      {Rect::MakeLTRB(20.f, 20.f, 30.f, 30.f), ~uint64_t{0}});
+  EXPECT_EQ(batch.GetLayerSpaceBounds(), Rect::MakeLTRB(0.f, 0.f, 30.f, 30.f));
 }
 
 TEST(TransformedMaskGlyphRunTest, RejectsTextDrawsWithDifferentTransforms) {
@@ -241,49 +246,66 @@ TEST(TransformedMaskGlyphRunTest, RejectsTextDrawsWithDifferentTransforms) {
   first_transform.SetPersp0(0.002f);
   Matrix second_transform = first_transform;
   second_transform.PostTranslate(1.f, 0.f);
-  HWDynamicTextDraw first_draw(first_transform, Matrix{}, MakeGlyphRects(),
-                               Paint{}, {}, nullptr, TextAtlasEffect::kColor,
-                               false);
-  HWDynamicTextDraw second_draw(second_transform, Matrix{}, MakeGlyphRects(),
-                                Paint{}, {}, nullptr, TextAtlasEffect::kColor,
-                                false);
+  const auto quads = MakeGlyphRects();
+  const Paint paint;
+  TextBatchItem first_item{first_transform, Matrix{}, &quads, &paint, nullptr,
+                           nullptr, TextAtlasEffect::kColor, false,
+                           std::nullopt, 1};
+  TextBatchItem second_item{second_transform, Matrix{}, &quads, &paint, nullptr,
+                            nullptr, TextAtlasEffect::kColor, false,
+                            std::nullopt, 2};
+  HWTextBatch batch(HWBatchKey{}, first_item);
 
-  EXPECT_FALSE(first_draw.MergeIfPossible(&second_draw));
+  EXPECT_FALSE(batch.TryAppend(second_item));
 }
 
 TEST(TransformedMaskGlyphRunTest, KeepsIdentityTextDrawMerging) {
-  HWDynamicTextDraw first_draw(Matrix{}, Matrix{}, MakeGlyphRects(), Paint{},
-                               {}, nullptr, TextAtlasEffect::kA8Coverage,
-                               false);
-  HWDynamicTextDraw second_draw(Matrix{}, Matrix{}, MakeGlyphRects(), Paint{},
-                                {}, nullptr, TextAtlasEffect::kA8Coverage,
-                                false);
+  const auto quads = MakeGlyphRects();
+  const Paint paint;
+  TextBatchItem first_item{Matrix{}, Matrix{}, &quads, &paint, nullptr,
+                           nullptr,  TextAtlasEffect::kA8Coverage, false,
+                           std::nullopt, 1};
+  TextBatchItem second_item{Matrix{}, Matrix{}, &quads, &paint, nullptr,
+                            nullptr,  TextAtlasEffect::kA8Coverage, false,
+                            std::nullopt, 2};
+  HWTextBatch batch(HWBatchKey{}, first_item);
 
-  EXPECT_TRUE(first_draw.MergeIfPossible(&second_draw));
+  EXPECT_TRUE(batch.TryAppend(second_item));
 }
 
 TEST(TransformedMaskGlyphRunTest, EnforcesNonOverlappingDrawConstraint) {
-  HWDynamicTextDraw first_draw(Matrix{}, Matrix{}, MakeGlyphRects(), Paint{},
-                               {}, nullptr, TextAtlasEffect::kColor, false);
-  HWDynamicTextDraw overlapping_draw(Matrix{}, Matrix{}, MakeGlyphRects(),
-                                     Paint{}, {}, nullptr,
-                                     TextAtlasEffect::kColor, false);
-  HWDynamicTextDraw disjoint_draw(Matrix{}, Matrix{}, MakeGlyphRects(), Paint{},
-                                  {}, nullptr, TextAtlasEffect::kColor, false);
-  HWDynamicTextDraw regular_draw(Matrix{}, Matrix{}, MakeGlyphRects(), Paint{},
-                                 {}, nullptr, TextAtlasEffect::kColor, false);
+  const auto quads = MakeGlyphRects();
+  const Paint paint;
+  HWBatchKey key{};
+  key.type = HWBatchType::kText;
+  key.requires_non_overlapping = true;
+  key.ComputeHash();
 
-  first_draw.SetLayerSpaceBounds(Rect::MakeLTRB(0.f, 0.f, 10.f, 10.f));
-  overlapping_draw.SetLayerSpaceBounds(Rect::MakeLTRB(5.f, 0.f, 15.f, 10.f));
-  disjoint_draw.SetLayerSpaceBounds(Rect::MakeLTRB(20.f, 0.f, 30.f, 10.f));
-  regular_draw.SetLayerSpaceBounds(Rect::MakeLTRB(40.f, 0.f, 50.f, 10.f));
-  first_draw.SetRequiresNonOverlappingDraws(true);
-  overlapping_draw.SetRequiresNonOverlappingDraws(true);
-  disjoint_draw.SetRequiresNonOverlappingDraws(true);
+  TextBatchItem first_item{Matrix{}, Matrix{}, &quads, &paint, nullptr,
+                           nullptr,  TextAtlasEffect::kColor, false,
+                           std::nullopt, 1};
+  auto* batch = new HWTextBatch(key, first_item);
+  batch->InitBatchBounds({Rect::MakeLTRB(0.f, 0.f, 10.f, 10.f), ~uint64_t{0}});
+  std::vector<HWDraw*> draw_ops{batch};
+  HWBatchManager manager;
 
-  EXPECT_FALSE(first_draw.MergeIfPossible(&overlapping_draw));
-  EXPECT_TRUE(first_draw.MergeIfPossible(&disjoint_draw));
-  EXPECT_FALSE(first_draw.MergeIfPossible(&regular_draw));
+  const ItemBounds overlap_bounds{Rect::MakeLTRB(5.f, 0.f, 15.f, 10.f),
+                                  ~uint64_t{0}};
+  const ItemBounds disjoint_bounds{Rect::MakeLTRB(20.f, 0.f, 30.f, 10.f),
+                                   ~uint64_t{0}};
+  EXPECT_EQ(manager.FindBatchForAlpha(draw_ops, key, overlap_bounds,
+                                      [](HWBatch*) { return true; }),
+            nullptr);
+  EXPECT_EQ(manager.FindBatchForAlpha(draw_ops, key, disjoint_bounds,
+                                      [](HWBatch*) { return true; }),
+            batch);
+  HWBatchKey regular_key = key;
+  regular_key.requires_non_overlapping = false;
+  regular_key.ComputeHash();
+  EXPECT_EQ(manager.FindBatchForAlpha(draw_ops, regular_key, disjoint_bounds,
+                                      [](HWBatch*) { return true; }),
+            nullptr);
+  delete batch;
 }
 
 }  // namespace transformed_mask

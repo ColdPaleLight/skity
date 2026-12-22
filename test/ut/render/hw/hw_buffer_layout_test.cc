@@ -11,7 +11,9 @@
 #include "src/gpu/gpu_render_pipeline.hpp"
 #include "src/render/hw/draw/geometry/wgsl_coverage_aa_tile_geometry.hpp"
 #include "src/render/hw/draw/geometry/wgsl_filter_geometry.hpp"
+#include "src/render/hw/draw/geometry/wgsl_image_rect_geometry.hpp"
 #include "src/render/hw/draw/geometry/wgsl_path_geometry.hpp"
+#include "src/render/hw/draw/geometry/wgsl_rect_geometry.hpp"
 #include "src/render/hw/draw/geometry/wgsl_rrect_geometry.hpp"
 #include "src/render/hw/draw/geometry/wgsl_tess_path_fill_geometry.hpp"
 #include "src/render/hw/draw/geometry/wgsl_tess_path_stroke_geometry.hpp"
@@ -58,8 +60,9 @@ TEST(HWBufferLayoutMap, GetBufferLayout) {
        {skity::HWGeometryKeyType::kPath, skity::HWGeometryKeyType::kPathAA,
         skity::HWGeometryKeyType::kTessFill,
         skity::HWGeometryKeyType::kTessStroke, skity::HWGeometryKeyType::kText,
-        skity::HWGeometryKeyType::kRRect, skity::HWGeometryKeyType::kClip,
-        skity::HWGeometryKeyType::kFilter,
+        skity::HWGeometryKeyType::kRRect, skity::HWGeometryKeyType::kRect,
+        skity::HWGeometryKeyType::kImageRect,
+        skity::HWGeometryKeyType::kClip, skity::HWGeometryKeyType::kFilter,
         skity::HWGeometryKeyType::kCoverageAA}) {
     std::vector<skity::GPUVertexBufferLayout> expected_buffer_layout;
     std::vector<skity::GPUVertexBufferLayout> actual_buffer_layout =
@@ -90,6 +93,15 @@ TEST(HWBufferLayoutMap, GetBufferLayout) {
         break;
       case skity::HWGeometryKeyType::kRRect:
         expected_buffer_layout = skity::WGSLRRectGeometry::GetBufferLayout();
+        EXPECT_EQ(expected_buffer_layout, actual_buffer_layout);
+        break;
+      case skity::HWGeometryKeyType::kRect:
+        expected_buffer_layout = skity::WGSLRectGeometry::GetBufferLayout();
+        EXPECT_EQ(expected_buffer_layout, actual_buffer_layout);
+        break;
+      case skity::HWGeometryKeyType::kImageRect:
+        expected_buffer_layout =
+            skity::WGSLImageRectGeometry::GetBufferLayout();
         EXPECT_EQ(expected_buffer_layout, actual_buffer_layout);
         break;
       case skity::HWGeometryKeyType::kClip:

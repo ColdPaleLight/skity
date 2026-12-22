@@ -21,12 +21,13 @@ constexpr HWFunctionBaseKey kHasLayerToLocal = 1;
 struct Instance {
   Vec4 vertex_coord;
   Vec4 texture_coord;
+  float depth;
   Vec4 color;
 };
 
 static_assert(std::is_trivially_copyable_v<GlyphRect>);
 static_assert(sizeof(GlyphRect) == 32);
-static_assert(sizeof(Instance) == 48);
+static_assert(sizeof(Instance) == 52);
 
 }  // namespace
 
@@ -52,23 +53,28 @@ std::vector<GPUVertexBufferLayout> WGSLTextGeometry::GetBufferLayout() {
           },
       },
       GPUVertexBufferLayout{
-          12 * sizeof(float),
+          sizeof(Instance),
           GPUVertexStepMode::kInstance,
           {
               GPUVertexAttribute{
                   GPUVertexFormat::kFloat32x4,
-                  0,
+                  offsetof(Instance, vertex_coord),
                   1,
               },
               GPUVertexAttribute{
                   GPUVertexFormat::kFloat32x4,
-                  4 * sizeof(float),
+                  offsetof(Instance, texture_coord),
                   2,
               },
               GPUVertexAttribute{
-                  GPUVertexFormat::kFloat32x4,
-                  8 * sizeof(float),
+                  GPUVertexFormat::kFloat32,
+                  offsetof(Instance, depth),
                   3,
+              },
+              GPUVertexAttribute{
+                  GPUVertexFormat::kFloat32x4,
+                  offsetof(Instance, color),
+                  4,
               },
           },
       },
@@ -96,6 +102,7 @@ HWFunctionBaseKey WGSLTextGeometry::GetFSSubKey() const {
 
 void WGSLTextGeometry::WriteVSFunctionsAndStructs(std::stringstream& ss) const {
   ss << CommonVertexWGSL();
+  ss << CommonVertexWithDepthWGSL();
   ss << R"(
 fn get_texture_index(u: f32) -> i32 {
   return i32(u) >> 14;
@@ -124,7 +131,8 @@ struct VSInput {
   @location(0) a_offset: vec4<f32>,
   @location(1) a_pos: vec4<f32>,
   @location(2) a_uv: vec4<f32>,
-  @location(3) color: vec4<f32>,
+  @location(3) a_depth: f32,
+  @location(4) color: vec4<f32>,
 };
 )";
 }
@@ -145,7 +153,7 @@ void WGSLTextGeometry::WriteVSMain(std::stringstream& ss) const {
 )";
   }
   ss << R"(
-  output.pos = get_vertex_position(pos, common_slot);
+  output.pos = get_vertex_position_with_depth(pos, input.a_depth, common_slot);
   output.v_txt_index = get_texture_index(uv.x);
   output.v_uv = get_texture_uv(uv);
 )";
@@ -248,28 +256,56 @@ void WGSLTextGeometry::PrepareCMD(Command* cmd, HWDrawContext* context,
   auto* stage_buffer = context->stageBuffer;
   stage_buffer->BeginWritingInstance(data_.quads.size() * sizeof(Instance),
                                      alignof(Instance));
-  size_t index = 0;
-  auto write_span = [&](const TextGeometryData::ColorSpan& span) {
-    // The target space is only known at submission.
+  size_t color_span_idx = 0;
+  size_t color_remaining = data_.first_span.count;
+  auto resolve_color = [&](const TextGeometryData::ColorSpan& span) {
     auto color = span.color;
     if (span.space != context->target_space) {
       color = ColorTransformSteps::Resolve(span.space, context->target_space)
                   .Apply(color);
     }
-    const size_t end = index + span.count;
-    DEBUG_CHECK(end <= data_.quads.size());
-    for (; index < end; ++index) {
-      const auto& quad = data_.quads[index];
-      stage_buffer->AppendInstance<Instance>(
-          quad.vertex_coord, Vec4{quad.texture_coord_tl, quad.texture_coord_br},
-          color);
-    }
+    return color;
   };
-  write_span(data_.first_span);
-  for (const auto& span : data_.additional_spans) {
-    write_span(span);
+  Color4f current_color = resolve_color(data_.first_span);
+
+  size_t depth_span_idx = 0;
+  size_t depth_remaining = data_.first_depth_span.count;
+  auto resolve_depth = [&](const TextGeometryData::DepthSpan& span) {
+    return span.raw_depth > 0
+               ? HWDraw::NormalizeDrawDepth(span.raw_depth,
+                                            context->total_clip_depth)
+               : clip_depth;
+  };
+  float current_depth =
+      data_.first_depth_span.count > 0 ? resolve_depth(data_.first_depth_span)
+                                       : clip_depth;
+
+  for (size_t index = 0; index < data_.quads.size(); ++index) {
+    while (color_remaining == 0 &&
+           color_span_idx < data_.additional_spans.size()) {
+      const auto& next_span = data_.additional_spans[color_span_idx++];
+      color_remaining = next_span.count;
+      current_color = resolve_color(next_span);
+    }
+    if (color_remaining > 0) {
+      --color_remaining;
+    }
+
+    while (depth_remaining == 0 &&
+           depth_span_idx < data_.additional_depth_spans.size()) {
+      const auto& next_span = data_.additional_depth_spans[depth_span_idx++];
+      depth_remaining = next_span.count;
+      current_depth = resolve_depth(next_span);
+    }
+    if (depth_remaining > 0) {
+      --depth_remaining;
+    }
+
+    const auto& quad = data_.quads[index];
+    stage_buffer->AppendInstance<Instance>(
+        quad.vertex_coord, Vec4{quad.texture_coord_tl, quad.texture_coord_br},
+        current_depth, current_color);
   }
-  DEBUG_CHECK(index == data_.quads.size());
   auto instance_buffer_view = stage_buffer->EndWritingInstance();
   cmd->instance_count = instance_buffer_view.range / sizeof(Instance);
   cmd->instance_buffer = instance_buffer_view;

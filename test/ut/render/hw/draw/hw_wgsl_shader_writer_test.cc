@@ -990,7 +990,12 @@ fn get_vertex_position(a_pos: vec2<f32>, cs: CommonSlot) -> vec4<f32> {
     var pos: vec4<f32> = cs.mvp * cs.userTransform * vec4<f32>(a_pos, 0.0, 1.0);
     return vec4<f32>(pos.x, pos.y, cs.extraInfo[0] * pos.w, pos.w);
 }
-  
+
+fn get_vertex_position_with_depth(a_pos: vec2<f32>, z: f32, cs: CommonSlot) -> vec4<f32> {
+    var pos: vec4<f32> = cs.mvp * cs.userTransform * vec4<f32>(a_pos, 0.0, 1.0);
+    return vec4<f32>(pos.x, pos.y, z * pos.w, pos.w);
+}
+
 // 0 => (-1, -1)
 // 1 => ( 1, -1)
 // 2 => ( 1,  1)
@@ -1021,7 +1026,7 @@ struct VSInput {
   @location(3)  stroke        :   vec2<f32>,
   @location(4)  j             :   vec4<f32>,
   @location(5)  transform0    :   vec4<f32>,
-  @location(6)  transform1    :   vec2<f32>,
+  @location(6)  transform1_and_z  :   vec3<f32>,
   @location(7)  color         :   vec4<f32>,
 };
 
@@ -1093,11 +1098,12 @@ fn vs_main(input: VSInput) -> VSOutput {
     input.transform0.x, input.transform0.y, 0.0, 0.0,
     input.transform0.z, input.transform0.w, 0.0, 0.0, 
                    0.0,                0.0, 1.0, 0.0, 
-    input.transform1.x, input.transform1.y, 0.0, 1.0
+    input.transform1_and_z.x, input.transform1_and_z.y, 0.0, 1.0
   );
   var common_slot_clone: CommonSlot = common_slot;
   common_slot_clone.userTransform = transform;
-  output.pos = get_vertex_position(pos, common_slot_clone);
+  output.pos = get_vertex_position_with_depth(
+      pos, input.transform1_and_z.z, common_slot_clone);
   output.v_fs_packed = fs_packed;
   output.v_rect = input.rect;
   output.v_radii = input.radii;
@@ -1247,6 +1253,11 @@ fn get_vertex_position(a_pos: vec2<f32>, cs: CommonSlot) -> vec4<f32> {
     return vec4<f32>(pos.x, pos.y, cs.extraInfo[0] * pos.w, pos.w);
 }
 
+fn get_vertex_position_with_depth(a_pos: vec2<f32>, z: f32, cs: CommonSlot) -> vec4<f32> {
+    var pos: vec4<f32> = cs.mvp * cs.userTransform * vec4<f32>(a_pos, 0.0, 1.0);
+    return vec4<f32>(pos.x, pos.y, z * pos.w, pos.w);
+}
+
 // 0 => (-1, -1)
 // 1 => ( 1, -1)
 // 2 => ( 1,  1)
@@ -1277,7 +1288,7 @@ struct VSInput {
   @location(3)  stroke        :   vec2<f32>,
   @location(4)  j             :   vec4<f32>,
   @location(5)  transform0    :   vec4<f32>,
-  @location(6)  transform1    :   vec2<f32>,
+  @location(6)  transform1_and_z  :   vec3<f32>,
   @location(7)  color         :   vec4<f32>,
 };
 
@@ -1348,11 +1359,12 @@ fn vs_main(input: VSInput) -> VSOutput {
     input.transform0.x, input.transform0.y, 0.0, 0.0,
     input.transform0.z, input.transform0.w, 0.0, 0.0, 
                    0.0,                0.0, 1.0, 0.0, 
-    input.transform1.x, input.transform1.y, 0.0, 1.0
+    input.transform1_and_z.x, input.transform1_and_z.y, 0.0, 1.0
   );
   var common_slot_clone: CommonSlot = common_slot;
   common_slot_clone.userTransform = transform;
-  output.pos = get_vertex_position(pos, common_slot_clone);
+  output.pos = get_vertex_position_with_depth(
+      pos, input.transform1_and_z.z, common_slot_clone);
   output.v_fs_packed = fs_packed;
   output.v_rect = input.rect;
   output.v_radii = input.radii;
@@ -1560,6 +1572,11 @@ fn get_vertex_position(a_pos: vec2<f32>, cs: CommonSlot) -> vec4<f32> {
   return vec4<f32>(pos.x, pos.y, cs.extraInfo[0] * pos.w, pos.w);
 }
 
+fn get_vertex_position_with_depth(a_pos: vec2<f32>, z: f32, cs: CommonSlot) -> vec4<f32> {
+  var pos: vec4<f32> = cs.mvp * cs.userTransform * vec4<f32>(a_pos, 0.0, 1.0);
+  return vec4<f32>(pos.x, pos.y, z * pos.w, pos.w);
+}
+
 // 0 => (-1, -1)
 // 1 => ( 1, -1)
 // 2 => ( 1,  1)
@@ -1598,7 +1615,7 @@ struct VSInput {
   @location(3)  stroke        :   vec2<f32>,
   @location(4)  j             :   vec4<f32>,
   @location(5)  transform0    :   vec4<f32>,
-  @location(6)  transform1    :   vec2<f32>,
+  @location(6)  transform1_and_z  :   vec3<f32>,
   @location(7)  color         :   vec4<f32>,
 };
 
@@ -1669,11 +1686,12 @@ fn vs_main(input: VSInput) -> VSOutput {
     input.transform0.x, input.transform0.y, 0.0, 0.0,
     input.transform0.z, input.transform0.w, 0.0, 0.0, 
                    0.0,                0.0, 1.0, 0.0, 
-    input.transform1.x, input.transform1.y, 0.0, 1.0
+    input.transform1_and_z.x, input.transform1_and_z.y, 0.0, 1.0
   );
   var common_slot_clone: CommonSlot = common_slot;
   common_slot_clone.userTransform = transform;
-  output.pos = get_vertex_position(pos, common_slot_clone);
+  output.pos = get_vertex_position_with_depth(
+      pos, input.transform1_and_z.z, common_slot_clone);
   output.v_fs_packed = fs_packed;
   output.v_rect = input.rect;
   output.v_radii = input.radii;
@@ -2752,9 +2770,8 @@ TEST(ShaderWriter, RRectWithSolidColor) {
       skity::RRect::MakeRectXY(skity::Rect::MakeLTRB(0, 0, 100, 100), 10, 10);
   skity::Paint paint;
   paint.SetColor(0xff00ff00);
-  const skity::WGSLRRectGeometry::Instance first_instance{};
-  const std::vector<skity::WGSLRRectGeometry::Instance> additional_instances;
-  skity::WGSLRRectGeometry geometry{first_instance, additional_instances};
+  const std::vector<skity::WGSLRRectGeometry::Instance> instances;
+  skity::WGSLRRectGeometry geometry{instances};
   skity::WGSLSolidVertexColor fragment{};
   skity::HWWGSLShaderWriter shader_writer{&geometry, &fragment};
   std::string vs = shader_writer.GenVSSourceWGSL();
@@ -2790,9 +2807,8 @@ TEST(ShaderWriter, RRectWithLinearGradient) {
   };
   paint.SetShader(skity::Shader::MakeLinear(pts.data(), colors, nullptr, 2));
 
-  const skity::WGSLRRectGeometry::Instance first_instance{};
-  const std::vector<skity::WGSLRRectGeometry::Instance> additional_instances;
-  skity::WGSLRRectGeometry geometry{first_instance, additional_instances};
+  const std::vector<skity::WGSLRRectGeometry::Instance> instances;
+  skity::WGSLRRectGeometry geometry{instances};
   skity::Shader::GradientInfo gradient_info;
   auto gradient_type = paint.GetShader()->AsGradient(&gradient_info);
   skity::WGSLGradientFragment fragment{gradient_info, gradient_type,
@@ -2824,9 +2840,8 @@ TEST(ShaderWriter, RRectWithTexture) {
   auto rrect =
       skity::RRect::MakeRectXY(skity::Rect::MakeLTRB(0, 0, 100, 100), 10, 10);
   skity::Paint paint;
-  const skity::WGSLRRectGeometry::Instance first_instance{};
-  const std::vector<skity::WGSLRRectGeometry::Instance> additional_instances;
-  skity::WGSLRRectGeometry geometry{first_instance, additional_instances};
+  const std::vector<skity::WGSLRRectGeometry::Instance> instances;
+  skity::WGSLRRectGeometry geometry{instances};
   std::shared_ptr<skity::Pixmap> pixmap = std::make_shared<skity::Pixmap>(
       500, 500, skity::AlphaType::kUnpremul_AlphaType, skity::ColorType::kRGBA);
   auto image = skity::Image::MakeImage(pixmap);

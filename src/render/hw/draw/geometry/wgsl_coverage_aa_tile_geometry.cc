@@ -9,6 +9,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "src/graphic/color_transform.hpp"
 #include "src/render/hw/coverage/coverage_aa_line_encoder.hpp"
 #include "src/render/hw/coverage/wgsl_coverage_aa_common.hpp"
 #include "src/render/hw/draw/wgx_utils.hpp"
@@ -25,10 +26,12 @@ constexpr uint32_t kCoverageAAQuadIndexCount = 6;
 struct CoverageAATileInstance {
   float tile_origin_x = 0.0f;
   float tile_origin_y = 0.0f;
+  float depth = 0.0f;
   uint32_t line_start = 0;
   uint32_t line_count = 0;
   int32_t backdrop = 0;
   int32_t even_odd = 0;
+  Vec4 color = {};
 };
 
 static_assert(kCoverageAATileWidth == 16 && kCoverageAATileHeight == 16,
@@ -37,7 +40,7 @@ static_assert(kCoverageAASubpixelScale == 256,
               "Update the Coverage AA WGSL fixed-point decoder");
 static_assert(std::is_standard_layout_v<CoverageAATileInstance>,
               "Update the Coverage AA WGSL/instance layout");
-static_assert(sizeof(CoverageAATileInstance) == 24,
+static_assert(sizeof(CoverageAATileInstance) == 44,
               "Update the Coverage AA WGSL/instance layout");
 
 }  // namespace
@@ -45,13 +48,15 @@ static_assert(sizeof(CoverageAATileInstance) == 24,
 WGSLCoverageAATileGeometry::WGSLCoverageAATileGeometry(
     const CoverageAAFrameData* frame_data, size_t tiled_path_offset,
     size_t tiled_path_count, Matrix physical_to_layer,
-    bool enable_conflation_correction)
+    bool enable_conflation_correction,
+    const std::vector<CoverageAAPathMeta>* path_metas)
     : HWWGSLGeometry(Flags::kSnippet | Flags::kAffectsFragment),
       frame_data_(frame_data),
       tiled_path_offset_(tiled_path_offset),
       tiled_path_count_(tiled_path_count),
       physical_to_layer_(physical_to_layer),
-      enable_conflation_correction_(enable_conflation_correction) {}
+      enable_conflation_correction_(enable_conflation_correction),
+      path_metas_(path_metas) {}
 
 std::vector<GPUVertexBufferLayout>
 WGSLCoverageAATileGeometry::GetBufferLayout() {
@@ -68,13 +73,15 @@ WGSLCoverageAATileGeometry::GetBufferLayout() {
           GPUVertexStepMode::kInstance,
           {
               GPUVertexAttribute{
-                  GPUVertexFormat::kFloat32x2,
+                  GPUVertexFormat::kFloat32x3,
                   offsetof(CoverageAATileInstance, tile_origin_x), 1},
               GPUVertexAttribute{GPUVertexFormat::kUint32x2,
                                  offsetof(CoverageAATileInstance, line_start),
                                  2},
               GPUVertexAttribute{GPUVertexFormat::kSint32x2,
                                  offsetof(CoverageAATileInstance, backdrop), 3},
+              GPUVertexAttribute{GPUVertexFormat::kFloat32x4,
+                                 offsetof(CoverageAATileInstance, color), 4},
           },
       },
   };
@@ -93,6 +100,7 @@ HWFunctionBaseKey WGSLCoverageAATileGeometry::GetFSSubKey() const {
 void WGSLCoverageAATileGeometry::WriteVSFunctionsAndStructs(
     std::stringstream& ss) const {
   ss << CommonVertexWGSL();
+  ss << CommonVertexWithDepthWGSL();
 }
 
 void WGSLCoverageAATileGeometry::WriteVSUniforms(std::stringstream& ss) const {
@@ -106,9 +114,10 @@ void WGSLCoverageAATileGeometry::WriteVSInput(std::stringstream& ss) const {
   ss << R"(
 struct VSInput {
   @location(0) a_unit_quad: vec4<f32>,
-  @location(1) a_tile_origin: vec2<f32>,
+  @location(1) a_tile_origin_and_z: vec3<f32>,
   @location(2) a_line_range: vec2<u32>,
   @location(3) a_backdrop_and_fill_rule: vec2<i32>,
+  @location(4) color: vec4<f32>,
 };
 )";
 }
@@ -116,12 +125,13 @@ struct VSInput {
 void WGSLCoverageAATileGeometry::WriteVSMain(std::stringstream& ss) const {
   ss << R"(
   let tile_pos: vec2<f32> = input.a_unit_quad.zw * vec2<f32>(16.0, 16.0);
-  let global_pos: vec2<f32> = input.a_tile_origin + tile_pos;
+  let global_pos: vec2<f32> = input.a_tile_origin_and_z.xy + tile_pos;
 
   // Coverage AA tiles are placed in global space, but shading snippets expect
   // the original draw-local position.
   local_pos = (uCoverageAAGlobalToLocal * vec4<f32>(global_pos, 0.0, 1.0)).xy;
-  output.pos = get_vertex_position(global_pos, common_slot);
+  output.pos = get_vertex_position_with_depth(
+      global_pos, input.a_tile_origin_and_z.z, common_slot);
   output.v_tile_pos = tile_pos;
   output.v_line_range = input.a_line_range;
   output.v_backdrop_and_fill_rule = input.a_backdrop_and_fill_rule;
@@ -227,6 +237,22 @@ void WGSLCoverageAATileGeometry::PrepareCMD(Command* cmd,
       tile_count * sizeof(CoverageAATileInstance),
       alignof(CoverageAATileInstance));
   for (size_t i = tiled_path_offset_; i < tiled_path_end; ++i) {
+    const size_t local_idx = i - tiled_path_offset_;
+    float path_z = clip_depth;
+    Vec4 path_color{0.f, 0.f, 0.f, 1.f};
+    if (path_metas_ != nullptr && local_idx < path_metas_->size()) {
+      const auto& meta = (*path_metas_)[local_idx];
+      if (meta.raw_depth > 0) {
+        path_z =
+            HWDraw::NormalizeDrawDepth(meta.raw_depth, context->total_clip_depth);
+      }
+      Color4f resolved = meta.color;
+      if (meta.space != context->target_space) {
+        resolved = ColorTransformSteps::Resolve(meta.space, context->target_space)
+                       .Apply(resolved);
+      }
+      path_color = resolved;
+    }
     const auto& tiled_path = frame_data_->tiled_paths[i];
     const int32_t even_odd =
         tiled_path.fill_type == Path::PathFillType::kEvenOdd ? 1 : 0;
@@ -248,8 +274,8 @@ void WGSLCoverageAATileGeometry::PrepareCMD(Command* cmd,
       }
       context->stageBuffer->AppendInstance<CoverageAATileInstance>(
           static_cast<float>(tile.tile_x) * kCoverageAATileWidth,
-          static_cast<float>(tile.tile_y) * kCoverageAATileHeight, line_start,
-          line_count, tile.backdrop, even_odd);
+          static_cast<float>(tile.tile_y) * kCoverageAATileHeight, path_z,
+          line_start, line_count, tile.backdrop, even_odd, path_color);
     }
   }
 

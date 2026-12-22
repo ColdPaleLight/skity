@@ -201,8 +201,8 @@ TEST_F(GlyphFallbackTest, PartialFailureRetainsEachSuccessfulCreationScale) {
   paint.SetFontThreshold(10.f);
   auto target = Build(face, {0, 1}, paint);
   ASSERT_EQ(target.atlas_draws.size(), 2u);
-  EXPECT_FLOAT_EQ(target.atlas_draws[0].draw->GetTransform().GetScaleX(), 1.f);
-  EXPECT_GT(target.atlas_draws[1].draw->GetTransform().GetScaleX(), 1.f);
+  EXPECT_FLOAT_EQ(target.atlas_draws[0].params.draw_transform.GetScaleX(), 1.f);
+  EXPECT_GT(target.atlas_draws[1].params.draw_transform.GetScaleX(), 1.f);
   EXPECT_EQ(target.atlas_draws[0].layer_bounds,
             Rect::MakeLTRB(-3.f, 23.f, 17.f, 43.f));
   EXPECT_NEAR(target.atlas_draws[1].layer_bounds.Width(), 600.f, 2.f);
@@ -301,7 +301,7 @@ TEST_F(GlyphFallbackTest, ReservedAtlasBitPreservesColorGlyphFallback) {
     ASSERT_EQ(target.drawable_draws.size(), 1u);
     EXPECT_TRUE(target.path_draws.empty());
     const auto& draw = target.atlas_draws[0];
-    const float text_units_per_pixel = draw.draw->GetTransform().GetScaleX();
+    const float text_units_per_pixel = draw.params.draw_transform.GetScaleX();
     EXPECT_GT(text_units_per_pixel, 1.f);
     // The test scaler rounds the raster width up to the next whole pixel.
     EXPECT_GE(draw.layer_bounds.Width(), size);

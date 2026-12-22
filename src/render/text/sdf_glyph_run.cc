@@ -4,8 +4,8 @@
 
 #include "src/render/text/sdf_glyph_run.hpp"
 
-#include "src/render/hw/draw/hw_dynamic_text_draw.hpp"
 #include "src/render/text/atlas_glyph_run.hpp"
+#include "src/render/text/text_transform.hpp"
 
 namespace skity {
 namespace {
@@ -24,8 +24,7 @@ class SDFGlyphRun final : public AtlasGlyphRun {
       const GlyphDrawContext& context) const override {
     const Matrix text_transform =
         local_to_raster_ * Matrix::Translate(origin_.x, origin_.y);
-    const Matrix quad_transform =
-        HWDynamicTextDraw::CalcSDFTransform(text_transform, 1.f);
+    const Matrix quad_transform = CalcTextSDFTransform(text_transform, 1.f);
     // The draw maps each quad to an AABB before the GPU applies
     // raster_to_layer.
     return AtlasGlyphDrawParams{context.raster_to_layer, quad_transform,

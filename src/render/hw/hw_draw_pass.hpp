@@ -15,6 +15,7 @@
 #include "src/gpu/gpu_render_pass.hpp"
 #include "src/gpu/gpu_sampler.hpp"
 #include "src/gpu/gpu_texture.hpp"
+#include "src/render/hw/batch/hw_batch_manager.hpp"
 
 namespace skity {
 
@@ -43,6 +44,7 @@ struct HWDrawPass {
   const DstTextureCopyInfo* dst_read_texture_copy_info = nullptr;
 
   std::optional<EmulatedLoadInfo> emulated_load_info = std::nullopt;
+  HWBatchManager batch_manager;
 };
 
 }  // namespace skity

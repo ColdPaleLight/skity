@@ -53,6 +53,8 @@ const char* RemapTileFunction();
  */
 const char* CommonVertexWGSL();
 
+const char* CommonVertexWithDepthWGSL();
+
 bool SetupCommonInfo(const wgx::BindGroupEntry* entry, const Matrix& mvp,
                      const Matrix& user_transform, float clip_depth);
 

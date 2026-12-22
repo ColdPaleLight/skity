@@ -21,9 +21,9 @@
 #include "src/render/hw/draw/geometry/wgsl_filter_geometry.hpp"
 #include "src/render/hw/draw/geometry/wgsl_rrect_geometry.hpp"
 #include "src/render/hw/draw/geometry/wgsl_text_geometry.hpp"
+#include "src/render/hw/batch/hw_rrect_batch.hpp"
 #include "src/render/hw/draw/hw_draw_step.hpp"
 #include "src/render/hw/draw/hw_dynamic_path_draw.hpp"
-#include "src/render/hw/draw/hw_dynamic_rrect_draw.hpp"
 #include "src/render/hw/draw/hw_wgsl_fragment.hpp"
 #include "src/render/hw/draw/hw_wgsl_geometry.hpp"
 #include "src/render/hw/draw/step/color_step.hpp"
@@ -471,8 +471,10 @@ TEST(HWPipelineKey, RRect_SolidVertexColor) {
   draw_context.arena_allocator = &arena_allocator;
   bool is_stroke = false;
   bool use_gpu_tessellation = true;
-  skity::HWDynamicRRectDraw dynamic_rrect_draw(Matrix{}, rrect, paint,
-                                               Vec2{1.f, 1.f}, nullptr);
+  skity::HWRRectBatch dynamic_rrect_draw(
+      Matrix{}, HWBatchKey{}, paint,
+      WGSLRRectGeometry::MakeInstance(Matrix{}, rrect, paint, Vec2{1.f, 1.f},
+                                      nullptr));
   dynamic_rrect_draw.Prepare(&draw_context);
   const ArrayList<HWDrawStep*, 2>& steps = dynamic_rrect_draw.GetSteps();
   EXPECT_EQ(steps.size(), 1);
@@ -495,8 +497,10 @@ TEST(HWPipelineKey, RRect_SolidVertex_LinearToSRGBGammaFilter) {
   draw_context.arena_allocator = &arena_allocator;
   bool is_stroke = false;
   bool use_gpu_tessellation = true;
-  skity::HWDynamicRRectDraw dynamic_rrect_draw(Matrix{}, rrect, paint,
-                                               Vec2{1.f, 1.f}, nullptr);
+  skity::HWRRectBatch dynamic_rrect_draw(
+      Matrix{}, HWBatchKey{}, paint,
+      WGSLRRectGeometry::MakeInstance(Matrix{}, rrect, paint, Vec2{1.f, 1.f},
+                                      nullptr));
 
   dynamic_rrect_draw.Prepare(&draw_context);
   const ArrayList<HWDrawStep*, 2>& steps = dynamic_rrect_draw.GetSteps();
@@ -524,8 +528,10 @@ TEST(HWPipelineKey, RRect_SolidVertex_BlendSrcATop) {
   draw_context.arena_allocator = &arena_allocator;
   bool is_stroke = false;
   bool use_gpu_tessellation = true;
-  skity::HWDynamicRRectDraw dynamic_rrect_draw(Matrix{}, rrect, paint,
-                                               Vec2{1.f, 1.f}, nullptr);
+  skity::HWRRectBatch dynamic_rrect_draw(
+      Matrix{}, HWBatchKey{}, paint,
+      WGSLRRectGeometry::MakeInstance(Matrix{}, rrect, paint, Vec2{1.f, 1.f},
+                                      nullptr));
 
   dynamic_rrect_draw.Prepare(&draw_context);
   const ArrayList<HWDrawStep*, 2>& steps = dynamic_rrect_draw.GetSteps();
@@ -553,8 +559,10 @@ TEST(HWPipelineKey, RRect_SolidVertex_Compose) {
   draw_context.arena_allocator = &arena_allocator;
   bool is_stroke = false;
   bool use_gpu_tessellation = true;
-  skity::HWDynamicRRectDraw dynamic_rrect_draw(Matrix{}, rrect, paint,
-                                               Vec2{1.f, 1.f}, nullptr);
+  skity::HWRRectBatch dynamic_rrect_draw(
+      Matrix{}, HWBatchKey{}, paint,
+      WGSLRRectGeometry::MakeInstance(Matrix{}, rrect, paint, Vec2{1.f, 1.f},
+                                      nullptr));
 
   dynamic_rrect_draw.Prepare(&draw_context);
   const ArrayList<HWDrawStep*, 2>& steps = dynamic_rrect_draw.GetSteps();
@@ -779,9 +787,8 @@ TEST(HWPipelineKey, BlurFilter) {
 }
 
 TEST(HWPipelineKey, Texture) {
-  const WGSLRRectGeometry::Instance first_instance{};
-  const std::vector<WGSLRRectGeometry::Instance> additional_instances;
-  auto geometry = WGSLRRectGeometry(first_instance, additional_instances);
+  const std::vector<WGSLRRectGeometry::Instance> instances;
+  auto geometry = WGSLRRectGeometry(instances);
   std::shared_ptr<skity::Pixmap> pixmap = std::make_shared<skity::Pixmap>(
       500, 500, skity::AlphaType::kUnpremul_AlphaType, skity::ColorType::kRGBA);
   auto image = skity::Image::MakeImage(pixmap);

@@ -52,6 +52,11 @@ struct TextGeometryData {
     std::shared_ptr<const ColorSpace> space;
   };
 
+  struct DepthSpan {
+    size_t count = 0;
+    uint32_t raw_depth = 0;
+  };
+
   BatchedTexture textures;
   std::shared_ptr<GPUSampler> sampler;
   TextAtlasEffect effect = TextAtlasEffect::kA8Coverage;
@@ -60,9 +65,11 @@ struct TextGeometryData {
 
   std::vector<GlyphRect> quads{};
   // Spans cover quads in draw order. Keep the first inline so a single
-  // source color needs no extra allocation.
+  // source color or depth needs no extra allocation.
   ColorSpan first_span{};
   std::vector<ColorSpan> additional_spans{};
+  DepthSpan first_depth_span{};
+  std::vector<DepthSpan> additional_depth_spans{};
 };
 
 class WGSLTextGeometry : public HWWGSLGeometry {

@@ -6,18 +6,30 @@
 #define SRC_RENDER_HW_DRAW_GEOMETRY_WGSL_COVERAGE_AA_TILE_GEOMETRY_HPP
 
 #include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <skity/graphic/color.hpp>
+#include <skity/graphic/color_space.hpp>
+#include <vector>
 
 #include "src/render/hw/coverage/coverage_aa_frame_data.hpp"
 #include "src/render/hw/draw/hw_wgsl_geometry.hpp"
 
 namespace skity {
 
+struct CoverageAAPathMeta {
+  uint32_t raw_depth = 0;
+  Color4f color{};
+  std::shared_ptr<const ColorSpace> space;
+};
+
 class WGSLCoverageAATileGeometry : public HWWGSLGeometry {
  public:
-  WGSLCoverageAATileGeometry(const CoverageAAFrameData* frame_data,
-                             size_t tiled_path_offset, size_t tiled_path_count,
-                             Matrix physical_to_layer = Matrix{},
-                             bool enable_conflation_correction = false);
+  WGSLCoverageAATileGeometry(
+      const CoverageAAFrameData* frame_data, size_t tiled_path_offset,
+      size_t tiled_path_count, Matrix physical_to_layer = Matrix{},
+      bool enable_conflation_correction = false,
+      const std::vector<CoverageAAPathMeta>* path_metas = nullptr);
 
   ~WGSLCoverageAATileGeometry() override = default;
 
@@ -52,6 +64,7 @@ class WGSLCoverageAATileGeometry : public HWWGSLGeometry {
   size_t tiled_path_count_ = 0;
   Matrix physical_to_layer_;
   bool enable_conflation_correction_ = false;
+  const std::vector<CoverageAAPathMeta>* path_metas_ = nullptr;
 };
 
 }  // namespace skity

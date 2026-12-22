@@ -5,10 +5,14 @@
 #ifndef SRC_RENDER_TEXT_GLYPH_RUN_HPP
 #define SRC_RENDER_TEXT_GLYPH_RUN_HPP
 
+#include <array>
 #include <cassert>
+#include <memory>
+#include <optional>
 #include <skity/graphic/paint.hpp>
 #include <skity/graphic/path.hpp>
 #include <skity/text/font.hpp>
+#include <vector>
 
 #include "src/utils/arena_allocator.hpp"
 #include "src/utils/array_list.hpp"
@@ -16,10 +20,13 @@
 namespace skity {
 
 class AtlasManager;
-class HWDraw;
+class GPUTexture;
+class GPUSampler;
 class GlyphDrawable;
+struct GlyphRect;
+struct AtlasGlyphDrawParams;
+enum class TextAtlasEffect;
 struct PreparedTextCapture;
-struct DirectGlyphDraw;
 
 // Borrowed input, used only during Build(). Subruns own their prepared data.
 struct GlyphRunInput {
@@ -69,13 +76,21 @@ struct GlyphDrawContext {
   bool linear_filter;
 };
 
-// All metadata describes this operation, including paint-expanded layer bounds.
+// Borrowed submission view for atlas glyph batches. The target consumes the
+// pointed-to geometry and resource arrays synchronously during SubmitAtlas().
 struct GlyphAtlasDraw {
-  HWDraw* draw;
-  Rect layer_bounds;
-  BlendMode blend_mode;
-  bool has_coverage;
-  bool source_opaque;
+  const AtlasGlyphDrawParams* params = nullptr;
+  const std::vector<GlyphRect>* quads = nullptr;
+  const std::array<std::shared_ptr<GPUTexture>, 4>* textures = nullptr;
+  const std::shared_ptr<GPUSampler>* sampler = nullptr;
+  Paint paint;
+  std::optional<Matrix> layer_to_local;
+  TextAtlasEffect effect{};
+  bool is_stroke = false;
+  Rect layer_bounds = Rect::MakeEmpty();
+  BlendMode blend_mode = BlendMode::kSrcOver;
+  bool has_coverage = true;
+  bool source_opaque = false;
 };
 
 // A subrun can submit zero or more operations. The target owns layer, clip,
@@ -84,8 +99,6 @@ struct GlyphAtlasDraw {
 class GlyphDrawTarget {
  public:
   virtual ~GlyphDrawTarget() = default;
-  // False leaves the incoming batch untouched for normal submission.
-  virtual bool TryAppendDirect(const DirectGlyphDraw&) { return false; }
   virtual void SubmitAtlas(const GlyphAtlasDraw& operation) = 0;
   virtual void SubmitPath(const Path& path, const Paint& paint,
                           const Matrix& local_to_layer) = 0;

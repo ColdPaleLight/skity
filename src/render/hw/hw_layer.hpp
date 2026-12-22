@@ -24,7 +24,9 @@ namespace skity {
 
 class GPUDevice;
 class GPUContext;
-struct DirectGlyphDraw;
+class CoverageAARenderer;
+struct ImageRectBatchItem;
+struct TextBatchItem;
 
 enum class LayerRTOrigin {
   kTopLeft,
@@ -54,8 +56,26 @@ class HWLayer : public HWDraw {
   HWLayerState* GetState();
 
   void AddDraw(HWDraw* draw);
-  bool TryAppendDirect(const DirectGlyphDraw& draw, const HWBlendPlan& plan,
-                       uint32_t samples);
+  void SubmitRect(const Matrix& transform, const Rect& rect,
+                  const Rect& raw_layer_bounds, const Paint& paint,
+                  const HWBlendPlan& plan, uint32_t sample_count,
+                  bool is_pixel_aligned, bool requires_non_overlapping);
+  void SubmitRRect(const Matrix& transform, const RRect& rrect,
+                   const Rect& raw_layer_bounds, const Paint& paint,
+                   const HWBlendPlan& plan, uint32_t sample_count);
+  void SubmitImageRect(const ImageRectBatchItem& item,
+                       const Rect& raw_layer_bounds, const Paint& paint,
+                       const HWBlendPlan& plan, uint32_t sample_count,
+                       bool write_depth, bool requires_non_overlapping);
+  void SubmitText(const TextBatchItem& item, const Rect& raw_layer_bounds,
+                  const HWBlendPlan& plan, uint32_t sample_count,
+                  bool requires_non_overlapping);
+  void SubmitCoveragePath(const Matrix& local_to_physical,
+                          const Matrix& physical_to_layer, Path path,
+                          const Paint& paint, const Rect& raw_layer_bounds,
+                          const HWBlendPlan& plan, uint32_t sample_count,
+                          bool enable_conflation_correction,
+                          CoverageAARenderer* renderer);
 
   void AddClip(HWDraw* draw);
 
@@ -89,6 +109,13 @@ class HWLayer : public HWDraw {
 
   Rect CalculateLayerSpaceBounds(const Rect& local_rect,
                                  const Matrix& matrix) const;
+
+  ItemBounds MakeItemBounds(const Rect& clamped_bounds) const;
+
+  Rect ResolveEffectiveScissor(const Rect& raw_layer_bounds,
+                               bool* promoted = nullptr) const;
+
+  const HWBatchStats& GetBatchStats() const;
 
   void SetEnableMergingDrawCall(bool enable) {
     enable_merging_draw_call_ = enable;
@@ -162,13 +189,25 @@ class HWLayer : public HWDraw {
    */
   EmulatedLoadInfo CreateEmulatedLoadInfo();
 
- private:
+ protected:
   void FlushPendingClip();
 
   Rect ClampDrawBounds(Rect bounds) const;
 
-  bool TryMerge(HWDraw* draw);
+  bool PrepareSubmission(const Rect& raw_layer_bounds,
+                         const Rect& scissor_check_bounds,
+                         DstReadStrategy dst_read_strategy, Rect* out_scissor,
+                         ItemBounds* out_bounds, uint32_t* out_raw_depth);
 
+  void InitNewBatch(HWBatch* batch, const Rect& effective_scissor,
+                    const HWBlendPlan& plan, uint32_t sample_count,
+                    uint32_t raw_depth, bool requires_non_overlapping);
+
+  HWDrawPass* CurrentDrawPass() const { return draw_passes_.back(); }
+
+  bool EnableMergingDrawCall() const { return enable_merging_draw_call_; }
+
+ private:
   void CollectClipReplayDraws(HWDrawPass* pass);
 
   std::optional<DstTextureCopyInfo> BuildDstTextureCopyInfo(
@@ -197,6 +236,8 @@ class HWLayer : public HWDraw {
   ArenaAllocator* arena_allocator_ = nullptr;
   Vec2 scale_ = {1.f, 1.f};
   LayerRTOrigin rt_origin_ = LayerRTOrigin::kTopLeft;
+  float inv_tile_w_ = 0.f;
+  float inv_tile_h_ = 0.f;
 };
 
 }  // namespace skity

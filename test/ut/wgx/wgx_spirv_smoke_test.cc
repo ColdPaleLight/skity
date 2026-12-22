@@ -4456,9 +4456,8 @@ TEST(WgxSpirvSmokeTest, EmitsGradientLinear4WGSL) {
 
   skity::Paint paint;
   auto rrect = skity::RRect::MakeOval(skity::Rect::MakeWH(100.0f, 100.0f));
-  const skity::WGSLRRectGeometry::Instance first_instance{};
-  const std::vector<skity::WGSLRRectGeometry::Instance> additional_instances;
-  skity::WGSLRRectGeometry geometry{first_instance, additional_instances};
+  const std::vector<skity::WGSLRRectGeometry::Instance> instances;
+  skity::WGSLRRectGeometry geometry{instances};
 
   skity::HWWGSLShaderWriter shader_writer{&geometry, &gradient_fragment};
 
@@ -4495,9 +4494,8 @@ TEST(WgxSpirvSmokeTest, EmitsGradientConic4WGSL) {
 
   skity::Paint paint;
   auto rrect = skity::RRect::MakeOval(skity::Rect::MakeWH(100.0f, 100.0f));
-  const skity::WGSLRRectGeometry::Instance first_instance{};
-  const std::vector<skity::WGSLRRectGeometry::Instance> additional_instances;
-  skity::WGSLRRectGeometry geometry{first_instance, additional_instances};
+  const std::vector<skity::WGSLRRectGeometry::Instance> instances;
+  skity::WGSLRRectGeometry geometry{instances};
 
   skity::HWWGSLShaderWriter shader_writer{&geometry, &gradient_fragment};
 
@@ -4591,9 +4589,8 @@ TEST(WgxSpirvSmokeTest, EmitRRectGeometryWGSL) {
       skity::RRect::MakeRectXY(skity::Rect::MakeLTRB(0, 0, 100, 100), 10, 10);
   skity::Paint paint;
   paint.SetColor(0xff00ff00);
-  const skity::WGSLRRectGeometry::Instance first_instance{};
-  const std::vector<skity::WGSLRRectGeometry::Instance> additional_instances;
-  skity::WGSLRRectGeometry geometry{first_instance, additional_instances};
+  const std::vector<skity::WGSLRRectGeometry::Instance> instances;
+  skity::WGSLRRectGeometry geometry{instances};
   skity::WGSLSolidVertexColor fragment{};
   skity::HWWGSLShaderWriter shader_writer{&geometry, &fragment};
   std::string vs = shader_writer.GenVSSourceWGSL();
@@ -4633,9 +4630,8 @@ TEST(WgxSpirvSmokeTest, EmitRRectGeometryStrokeWGSL) {
   paint.SetStyle(skity::Paint::Style::kStroke_Style);
   paint.SetStrokeWidth(3.0f);
   paint.SetColor(0xff00ff00);
-  const skity::WGSLRRectGeometry::Instance first_instance{};
-  const std::vector<skity::WGSLRRectGeometry::Instance> additional_instances;
-  skity::WGSLRRectGeometry geometry{first_instance, additional_instances};
+  const std::vector<skity::WGSLRRectGeometry::Instance> instances;
+  skity::WGSLRRectGeometry geometry{instances};
   skity::WGSLSolidVertexColor fragment{};
   skity::HWWGSLShaderWriter shader_writer{&geometry, &fragment};
   std::string vs = shader_writer.GenVSSourceWGSL();

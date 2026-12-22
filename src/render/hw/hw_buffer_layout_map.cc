@@ -6,6 +6,7 @@
 
 #include "src/render/hw/draw/geometry/wgsl_coverage_aa_tile_geometry.hpp"
 #include "src/render/hw/draw/geometry/wgsl_filter_geometry.hpp"
+#include "src/render/hw/draw/geometry/wgsl_image_rect_geometry.hpp"
 #include "src/render/hw/draw/geometry/wgsl_path_geometry.hpp"
 #include "src/render/hw/draw/geometry/wgsl_rect_geometry.hpp"
 #include "src/render/hw/draw/geometry/wgsl_rrect_geometry.hpp"
@@ -36,6 +37,8 @@ void HWBufferLayoutMap::RegisterAllBufferLayouts() {
       std::move(WGSLRRectGeometry::GetBufferLayout());
   buffer_layout_map_[HWGeometryKeyType::kRect] =
       WGSLRectGeometry::GetBufferLayout();
+  buffer_layout_map_[HWGeometryKeyType::kImageRect] =
+      WGSLImageRectGeometry::GetBufferLayout();
   buffer_layout_map_[HWGeometryKeyType::kClip] =
       std::move(WGSLPathGeometry::GetBufferLayout());
   buffer_layout_map_[HWGeometryKeyType::kFilter] =

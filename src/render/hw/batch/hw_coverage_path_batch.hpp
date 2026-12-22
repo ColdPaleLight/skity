@@ -2,46 +2,50 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#ifndef SRC_RENDER_HW_DRAW_HW_DYNAMIC_COVERAGE_PATH_DRAW_HPP
-#define SRC_RENDER_HW_DRAW_HW_DYNAMIC_COVERAGE_PATH_DRAW_HPP
+#ifndef SRC_RENDER_HW_BATCH_HW_COVERAGE_PATH_BATCH_HPP
+#define SRC_RENDER_HW_BATCH_HW_COVERAGE_PATH_BATCH_HPP
 
 #include <cstddef>
+#include <cstdint>
 #include <skity/graphic/paint.hpp>
 #include <skity/graphic/path.hpp>
-#include <utility>
 #include <vector>
 
+#include "src/render/hw/batch/hw_batch.hpp"
 #include "src/render/hw/coverage/coverage_aa_frame_data.hpp"
-#include "src/render/hw/draw/hw_dynamic_draw.hpp"
+#include "src/render/hw/draw/geometry/wgsl_coverage_aa_tile_geometry.hpp"
 #include "src/utils/batch_group.hpp"
 
 namespace skity {
 
-class HWDynamicCoveragePathDraw : public HWDynamicDraw {
+class HWCoveragePathBatch final : public HWBatch {
  public:
-  HWDynamicCoveragePathDraw(Matrix local_to_physical, Matrix physical_to_layer,
-                            Path path, Paint paint,
-                            bool enable_conflation_correction);
+  HWCoveragePathBatch(const HWBatchKey& key, Matrix local_to_physical,
+                      Matrix physical_to_layer, Path path, Paint paint,
+                      bool enable_conflation_correction, uint32_t raw_depth);
 
-  ~HWDynamicCoveragePathDraw() override = default;
+  ~HWCoveragePathBatch() override = default;
+
+  HWDrawType GetDrawType() const override { return HWDrawType::kPath; }
 
   const std::vector<BatchGroup<Path>>& GetPathGroups() const {
     return path_groups_;
   }
 
+  bool TryAppend(Matrix local_to_physical, Path path, Paint paint,
+                 uint32_t raw_depth);
+
   void SetTiledPathRange(size_t offset, size_t count);
 
   void SetCoverageAAFrameData(const CoverageAAFrameData* frame_data);
 
- private:
+ protected:
   void OnGenerateDrawStep(ArrayList<HWDrawStep*, 2>& steps,
                           HWDrawContext* context) override;
 
-  // The geometry shades all groups with the first group's paint and transform.
-  // A future merge implementation must therefore accept only groups with
-  // compatible paints and identical transforms, unless per-path local
-  // coordinates are added to the GPU data.
+ private:
   std::vector<BatchGroup<Path>> path_groups_;
+  std::vector<CoverageAAPathMeta> path_metas_;
   Matrix physical_to_layer_;
   bool enable_conflation_correction_ = false;
   const CoverageAAFrameData* frame_data_ = nullptr;
@@ -51,4 +55,4 @@ class HWDynamicCoveragePathDraw : public HWDynamicDraw {
 
 }  // namespace skity
 
-#endif  // SRC_RENDER_HW_DRAW_HW_DYNAMIC_COVERAGE_PATH_DRAW_HPP
+#endif  // SRC_RENDER_HW_BATCH_HW_COVERAGE_PATH_BATCH_HPP

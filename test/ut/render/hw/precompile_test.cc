@@ -25,7 +25,6 @@
 #include "src/render/hw/draw/fragment/wgsl_solid_color.hpp"
 #include "src/render/hw/draw/geometry/wgsl_path_geometry.hpp"
 #include "src/render/hw/draw/geometry/wgsl_rrect_geometry.hpp"
-#include "src/render/hw/draw/hw_dynamic_coverage_path_draw.hpp"
 #include "src/render/hw/draw/hw_dynamic_path_draw.hpp"
 #include "src/render/hw/draw/step/color_step.hpp"
 #include "src/render/hw/hw_render_pass_builder.hpp"
@@ -1421,9 +1420,12 @@ TEST(PrecompileDrawTest, PrecompiledRectPipelineIsHitByBatch) {
           canvas->DrawPath(path, second);
         });
     EXPECT_TRUE(context.device()->HasVertexFunctionLabelContaining("VS_Rect"));
-    EXPECT_EQ(context.device()->last_index_counts(), std::vector<uint32_t>{6u});
+    // Opaque rect writes depth (for Early-Z forward absorption) while the
+    // translucent rect cannot write depth, so they use two distinct pipelines.
+    EXPECT_EQ(context.device()->last_index_counts(),
+              (std::vector<uint32_t>{6u, 6u}));
     EXPECT_EQ(context.device()->last_instance_counts(),
-              std::vector<uint32_t>{2u});
+              (std::vector<uint32_t>{1u, 1u}));
   }
 }
 

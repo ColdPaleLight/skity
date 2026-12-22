@@ -4,7 +4,6 @@
 
 #include "src/render/text/atlas_glyph_run.hpp"
 
-#include "src/render/hw/draw/hw_dynamic_text_draw.hpp"
 #include "src/render/hw/draw/wgx_utils.hpp"
 #include "src/tracing.hpp"
 
@@ -97,19 +96,6 @@ bool RecordAtlasBatch(Atlas& atlas, const AtlasGlyphBatch& batch,
     return false;
   }
 
-  const bool direct =
-      batch.direct_a8 && paint.GetStyle() == Paint::kFill_Style &&
-      paint.GetBlendMode() == BlendMode::kSrcOver && !paint.GetShader() &&
-      !paint.GetColorFilter() && !paint.GetImageFilter() &&
-      !paint.GetMaskFilter() && !paint.GetPathEffect();
-  if (direct) {
-    // A fill-only draw already selects its source color and color space.
-    if (target.TryAppendDirect(
-            {params, batch.quads, paint, textures, sampler})) {
-      return true;
-    }
-  }
-
   Paint draw_paint = paint;
   if (effect != TextAtlasEffect::kSDFCoverage) {
     const auto color =
@@ -128,14 +114,21 @@ bool RecordAtlasBatch(Atlas& atlas, const AtlasGlyphBatch& batch,
     layer_to_local = inverse;
   }
 
-  // Only a new draw takes a copy of the bindings, moved into its geometry.
-  auto* draw = context.arena.Make<HWDynamicTextDraw>(
-      params.draw_transform, params.quad_transform, batch.quads, draw_paint,
-      textures, sampler, effect, is_stroke, layer_to_local);
-  draw->SetDirectAppendEnabled(direct);
-  target.SubmitAtlas({draw, paint.ComputeFastBounds(params.layer_bounds),
-                      paint.GetBlendMode(), has_coverage,
-                      has_coverage && IsPaintSourceOpaque(paint)});
+  (void)context;
+  GlyphAtlasDraw view;
+  view.params = &params;
+  view.quads = &batch.quads;
+  view.textures = &textures;
+  view.sampler = &sampler;
+  view.paint = std::move(draw_paint);
+  view.layer_to_local = std::move(layer_to_local);
+  view.effect = effect;
+  view.is_stroke = is_stroke;
+  view.layer_bounds = paint.ComputeFastBounds(params.layer_bounds);
+  view.blend_mode = paint.GetBlendMode();
+  view.has_coverage = has_coverage;
+  view.source_opaque = has_coverage && IsPaintSourceOpaque(paint);
+  target.SubmitAtlas(view);
   return true;
 }
 

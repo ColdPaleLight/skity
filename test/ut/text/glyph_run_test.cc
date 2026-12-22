@@ -197,22 +197,20 @@ TEST(GlyphRunTest, RecordsWholeRunLayerBounds) {
       ASSERT_EQ(runs.size(), 1u);
       const auto operation = RecordAtlasGlyphRun(
           *runs[0], {arena, glyph_to_layer, glyph_to_layer * transform, false});
-      auto* draw = operation.draw;
-      ASSERT_NE(draw, nullptr);
+      ASSERT_FALSE(operation.quads.empty());
       const Rect bounds = operation.layer_bounds;
-      // Canvas performs the final conversion using the current layer.
-      draw->SetLayerSpaceBounds(
-          layer.CalculateLayerSpaceBounds(bounds, Matrix{}));
+      const Rect layer_space_bounds =
+          layer.CalculateLayerSpaceBounds(bounds, Matrix{});
       const Matrix offset = Matrix::Translate(13.f, 17.f);
       const auto shifted_operation = RecordAtlasGlyphRun(
           *runs[0], {arena, offset * glyph_to_layer,
                      offset * glyph_to_layer * transform, false});
-      ASSERT_NE(shifted_operation.draw, nullptr);
+      ASSERT_FALSE(shifted_operation.quads.empty());
       EXPECT_GT(bounds.Width(), 35.f);
       EXPECT_GT(bounds.Height(), 0.f);
       EXPECT_LT(bounds.Width(), 200.f);
       EXPECT_LT(bounds.Height(), 200.f);
-      EXPECT_EQ(draw->GetLayerSpaceBounds(), layer_to_physical.MapRect(bounds));
+      EXPECT_EQ(layer_space_bounds, layer_to_physical.MapRect(bounds));
       const Rect expected = offset.MapRect(bounds);
       const Rect shifted = shifted_operation.layer_bounds;
       EXPECT_NEAR(shifted.Left(), expected.Left(), 1e-4f);
@@ -222,7 +220,7 @@ TEST(GlyphRunTest, RecordsWholeRunLayerBounds) {
       // Recording again must not accumulate the shifted result.
       const auto repeated = RecordAtlasGlyphRun(
           *runs[0], {arena, glyph_to_layer, glyph_to_layer * transform, false});
-      ASSERT_NE(repeated.draw, nullptr);
+      ASSERT_FALSE(repeated.quads.empty());
       EXPECT_EQ(repeated.layer_bounds, bounds);
       EXPECT_EQ(operation.layer_bounds, bounds);
     }
@@ -286,7 +284,7 @@ TEST(GlyphRunTest, AtlasRunsOwnPreparedGeometryAndMetadata) {
     ASSERT_TRUE(context.Init());
     ArenaAllocator arena;
     GlyphSubRunList runs;
-    GlyphAtlasDraw initial{};
+    RecordedAtlasDraw initial{};
     const Matrix transform = Matrix::Translate(5.f, 31.f);
     Matrix raster_transform = transform;
     if (strategy == 2) {
@@ -318,7 +316,7 @@ TEST(GlyphRunTest, AtlasRunsOwnPreparedGeometryAndMetadata) {
       ASSERT_EQ(runs.size(), 1u);
       initial = RecordAtlasGlyphRun(*runs[0],
                                     {arena, Matrix{}, raster_transform, false});
-      ASSERT_NE(initial.draw, nullptr);
+      ASSERT_FALSE(initial.quads.empty());
       paint.SetBlendMode(BlendMode::kClear);
       paint.SetAlphaF(0.f);
       glyph = 0;
@@ -327,7 +325,7 @@ TEST(GlyphRunTest, AtlasRunsOwnPreparedGeometryAndMetadata) {
     }
     const auto recorded = RecordAtlasGlyphRun(
         *runs[0], {arena, Matrix{}, raster_transform, true});
-    ASSERT_NE(recorded.draw, nullptr);
+    ASSERT_FALSE(recorded.quads.empty());
     EXPECT_EQ(recorded.layer_bounds, initial.layer_bounds);
     EXPECT_FALSE(recorded.layer_bounds.IsEmpty());
     EXPECT_EQ(recorded.blend_mode, BlendMode::kSrc);
@@ -389,8 +387,8 @@ TEST(GlyphRunTest, BoundsMatchSeparatePaintStyles) {
               *runs[index], {arena, Matrix{}, transform, false});
           const auto reference_operation = RecordAtlasGlyphRun(
               *reference[0], {arena, Matrix{}, transform, false});
-          ASSERT_NE(operation.draw, nullptr);
-          ASSERT_NE(reference_operation.draw, nullptr);
+          ASSERT_FALSE(operation.quads.empty());
+          ASSERT_FALSE(reference_operation.quads.empty());
           // A fill run (including emoji) must not inherit stroke expansion
           // from the original combined paint.
           EXPECT_EQ(operation.layer_bounds, reference_operation.layer_bounds);

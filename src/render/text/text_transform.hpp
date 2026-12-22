@@ -96,6 +96,11 @@ class Matrix22 final {
   friend class ScalerContextDesc;
 };
 
+Matrix CalcTextTransform(const Matrix& canvas_transform,
+                         const Matrix& text_transform);
+
+Matrix CalcTextSDFTransform(const Matrix& transform, float scale);
+
 }  // namespace skity
 
 #endif  // SRC_RENDER_TEXT_TEXT_TRANSFORM_HPP

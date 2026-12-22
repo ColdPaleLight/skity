@@ -17,7 +17,7 @@
 namespace skity {
 
 static_assert(sizeof(Rect) == 4 * sizeof(float));
-static_assert(sizeof(WGSLRRectGeometry::Instance) == 88);
+static_assert(sizeof(WGSLRRectGeometry::GPUInstance) == 92);
 
 namespace {
 
@@ -73,36 +73,36 @@ WGSLRRectGeometry::Instance WGSLRRectGeometry::MakeInstance(
            transform.GetScaleY()},
       Vec2{transform.GetTranslateX(), transform.GetTranslateY()},
       Vec4{paint.GetColor4f(target_space)},
+      0,
   };
 }
 
-WGSLRRectGeometry::WGSLRRectGeometry(
-    const Instance& first_instance,
-    const std::vector<Instance>& additional_instances)
+WGSLRRectGeometry::WGSLRRectGeometry(const std::vector<Instance>& instances)
     : HWWGSLGeometry(Flags::kSnippet | Flags::kAffectsFragment),
-      first_instance_(first_instance),
-      additional_instances_(additional_instances) {}
+      instances_(instances) {}
 
 std::vector<GPUVertexBufferLayout> WGSLRRectGeometry::GetBufferLayout() {
   return {
       {sizeof(Vec4),
        GPUVertexStepMode::kVertex,
        {{GPUVertexFormat::kFloat32x4, 0, 0}}},
-      {sizeof(Instance),
+      {sizeof(GPUInstance),
        GPUVertexStepMode::kInstance,
-       {{GPUVertexFormat::kFloat32x4, offsetof(Instance, rect), 1},
-        {GPUVertexFormat::kFloat32x2, offsetof(Instance, radii), 2},
-        {GPUVertexFormat::kFloat32x2, offsetof(Instance, stroke), 3},
-        {GPUVertexFormat::kFloat32x4, offsetof(Instance, j), 4},
-        {GPUVertexFormat::kFloat32x4, offsetof(Instance, transform0), 5},
-        {GPUVertexFormat::kFloat32x2, offsetof(Instance, transform1), 6},
-        {GPUVertexFormat::kFloat32x4, offsetof(Instance, color), 7}}},
+       {{GPUVertexFormat::kFloat32x4, offsetof(GPUInstance, rect), 1},
+        {GPUVertexFormat::kFloat32x2, offsetof(GPUInstance, radii), 2},
+        {GPUVertexFormat::kFloat32x2, offsetof(GPUInstance, stroke), 3},
+        {GPUVertexFormat::kFloat32x4, offsetof(GPUInstance, j), 4},
+        {GPUVertexFormat::kFloat32x4, offsetof(GPUInstance, transform0), 5},
+        {GPUVertexFormat::kFloat32x3, offsetof(GPUInstance, transform1_and_z),
+         6},
+        {GPUVertexFormat::kFloat32x4, offsetof(GPUInstance, color), 7}}},
   };
 }
 
 void WGSLRRectGeometry::WriteVSFunctionsAndStructs(
     std::stringstream& ss) const {
   ss << CommonVertexWGSL();
+  ss << CommonVertexWithDepthWGSL();
   ss << R"(
 // 0 => (-1, -1)
 // 1 => ( 1, -1)
@@ -141,7 +141,7 @@ struct VSInput {
   @location(3)  stroke        :   vec2<f32>,
   @location(4)  j             :   vec4<f32>,
   @location(5)  transform0    :   vec4<f32>,
-  @location(6)  transform1    :   vec2<f32>,
+  @location(6)  transform1_and_z  :   vec3<f32>,
   @location(7)  color         :   vec4<f32>,
 };
 )";
@@ -200,11 +200,12 @@ void WGSLRRectGeometry::WriteVSMain(std::stringstream& ss) const {
     input.transform0.x, input.transform0.y, 0.0, 0.0,
     input.transform0.z, input.transform0.w, 0.0, 0.0, 
                    0.0,                0.0, 1.0, 0.0, 
-    input.transform1.x, input.transform1.y, 0.0, 1.0
+    input.transform1_and_z.x, input.transform1_and_z.y, 0.0, 1.0
   );
   var common_slot_clone: CommonSlot = common_slot;
   common_slot_clone.userTransform = transform;
-  output.pos = get_vertex_position(pos, common_slot_clone);
+  output.pos = get_vertex_position_with_depth(
+      pos, input.transform1_and_z.z, common_slot_clone);
   output.v_fs_packed = fs_packed;
   output.v_rect = input.rect;
   output.v_radii = input.radii;
@@ -338,7 +339,7 @@ void WGSLRRectGeometry::PrepareCMD(Command* cmd, HWDrawContext* context,
                                    Command*) {
   SKITY_TRACE_EVENT(WGSLRRectGeometry_PrepareCMD);
 
-  if (!UploadCommonInfo(cmd, context, transform, clip_depth)) {
+  if (instances_.empty() || !UploadCommonInfo(cmd, context, transform, clip_depth)) {
     return;
   }
 
@@ -347,14 +348,21 @@ void WGSLRRectGeometry::PrepareCMD(Command* cmd, HWDrawContext* context,
   cmd->index_count = cmd->index_buffer.range / sizeof(uint32_t);
 
   auto* stage_buffer = context->stageBuffer;
-  stage_buffer->BeginWritingInstance(
-      (1 + additional_instances_.size()) * sizeof(Instance), alignof(Instance));
-  stage_buffer->AppendInstance<Instance>(first_instance_);
-  for (const auto& instance : additional_instances_) {
-    stage_buffer->AppendInstance<Instance>(instance);
+  stage_buffer->BeginWritingInstance(instances_.size() * sizeof(GPUInstance),
+                                     alignof(GPUInstance));
+  for (const auto& instance : instances_) {
+    const float z =
+        instance.raw_depth > 0
+            ? HWDraw::NormalizeDrawDepth(instance.raw_depth,
+                                         context->total_clip_depth)
+            : clip_depth;
+    stage_buffer->AppendInstance<GPUInstance>(
+        instance.rect, instance.radii, instance.stroke, instance.j,
+        instance.transform0,
+        Vec3{instance.transform1.x, instance.transform1.y, z}, instance.color);
   }
   cmd->instance_buffer = stage_buffer->EndWritingInstance();
-  cmd->instance_count = cmd->instance_buffer.range / sizeof(Instance);
+  cmd->instance_count = cmd->instance_buffer.range / sizeof(GPUInstance);
 }
 
 namespace {

@@ -32,6 +32,8 @@ std::string HWGeometryKeyTypeToName(HWGeometryKeyType::Value value) {
       return "CoverageAA";
     case HWGeometryKeyType::kRect:
       return "Rect";
+    case HWGeometryKeyType::kImageRect:
+      return "ImageRect";
     default:
       return "UnknownGeometry";
   }
@@ -55,6 +57,8 @@ std::string HWGeometryFSKeyTypeToName(HWGeometryFSKeyType::Value value) {
       return "TextColor";
     case HWGeometryFSKeyType::kTextColorSwizzleRB:
       return "TextColorSwizzleRB";
+    case HWGeometryFSKeyType::kImageRect:
+      return "ImageRect";
     default:
       return "UnknownGeometryFS";
   }
