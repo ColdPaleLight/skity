@@ -34,8 +34,9 @@ class HWRRectBatch final : public HWBatch {
 
   bool TryAppend(const WGSLRRectGeometry::Instance& instance);
 
-  bool MatchesColorFilter(const Paint& paint) const {
-    return paint_.GetColorFilter() == paint.GetColorFilter();
+  bool CanMergeWithPaint(const Paint& paint) const {
+    return paint_.GetShader() == nullptr && paint.GetShader() == nullptr &&
+           paint_.GetColorFilter() == paint.GetColorFilter();
   }
 
  protected:

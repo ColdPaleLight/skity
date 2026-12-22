@@ -41,7 +41,7 @@ void HWRRectBatch::Submit(HWLayer* layer, const Matrix& transform,
   layer->SubmitBatch<HWRRectBatch>(
       desc,
       [&](HWRRectBatch* batch, uint32_t raw_depth) {
-        if (!batch->MatchesColorFilter(paint)) {
+        if (!batch->CanMergeWithPaint(paint)) {
           return false;
         }
         instance.raw_depth = raw_depth;

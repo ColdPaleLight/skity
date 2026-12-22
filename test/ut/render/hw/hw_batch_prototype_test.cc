@@ -9,6 +9,7 @@
 #include <memory>
 #include <vector>
 
+#include <skity/effect/shader.hpp>
 #include <skity/graphic/image.hpp>
 #include <skity/graphic/paint.hpp>
 #include <skity/graphic/path.hpp>
@@ -290,6 +291,75 @@ TEST(HWBatchPrototypeTest, ClipPathEpochAndDstTextureCopyIsolateBatches) {
     EXPECT_EQ(context.device()->last_render_pass_count(), 2u);
     EXPECT_EQ(context.device()->last_instance_counts(),
               (std::vector<uint32_t>{1u, 1u, 1u, 1u, 1u}));
+  }
+}
+
+TEST(HWBatchPrototypeTest, NonMergeableShaderBatchStaysSealedAgainstSolidDraw) {
+  const Point pts[2] = {{0.f, 0.f, 0.f, 1.f}, {40.f, 0.f, 0.f, 1.f}};
+  const Color4f colors[2] = {Colors::kRed, Colors::kBlue};
+  auto gradient = Shader::MakeLinear(pts, colors, nullptr, 2);
+  ASSERT_TRUE(gradient);
+
+  // Rect: linear-gradient rect followed by a disjoint translucent solid rect.
+  {
+    FakeGPUContext context;
+    ASSERT_TRUE(context.Init());
+    context.SetEnableSimpleShapePipeline(true);
+    auto surface = CreateFakeSurface(context, 256, 256);
+    ASSERT_TRUE(surface);
+
+    auto* canvas = surface->LockCanvas(true);
+    ASSERT_TRUE(canvas);
+
+    Paint shader_paint;
+    shader_paint.SetShader(gradient);
+    shader_paint.SetAlphaF(0.5f);
+    shader_paint.SetAntiAlias(false);
+
+    Paint solid_paint;
+    solid_paint.SetColor(ColorSetARGB(128, 0, 255, 0));
+    solid_paint.SetAntiAlias(false);
+
+    canvas->DrawRect(Rect::MakeLTRB(0, 0, 40, 40), shader_paint);
+    canvas->DrawRect(Rect::MakeLTRB(80, 0, 120, 40), solid_paint);
+
+    canvas->Flush();
+    surface->Flush();
+
+    EXPECT_EQ(context.device()->last_instance_counts(),
+              (std::vector<uint32_t>{1u, 1u}));
+  }
+
+  // RRect: linear-gradient rrect followed by a disjoint translucent solid rrect.
+  {
+    FakeGPUContext context;
+    ASSERT_TRUE(context.Init());
+    context.SetEnableSimpleShapePipeline(true);
+    auto surface = CreateFakeSurface(context, 256, 256);
+    ASSERT_TRUE(surface);
+
+    auto* canvas = surface->LockCanvas(true);
+    ASSERT_TRUE(canvas);
+
+    Paint shader_paint;
+    shader_paint.SetShader(gradient);
+    shader_paint.SetAlphaF(0.5f);
+    shader_paint.SetAntiAlias(true);
+
+    Paint solid_paint;
+    solid_paint.SetColor(ColorSetARGB(128, 0, 255, 0));
+    solid_paint.SetAntiAlias(true);
+
+    canvas->DrawRRect(RRect::MakeRectXY(Rect::MakeLTRB(0, 0, 40, 40), 6, 6),
+                      shader_paint);
+    canvas->DrawRRect(RRect::MakeRectXY(Rect::MakeLTRB(80, 0, 120, 40), 6, 6),
+                      solid_paint);
+
+    canvas->Flush();
+    surface->Flush();
+
+    EXPECT_EQ(context.device()->last_instance_counts(),
+              (std::vector<uint32_t>{1u, 1u}));
   }
 }
 

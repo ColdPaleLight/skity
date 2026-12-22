@@ -21,6 +21,10 @@ class HWBatch : public HWDynamicDraw {
 
   bool IsBatch() const override { return true; }
 
+  bool IsSealed() const { return sealed_; }
+
+  void Seal() { sealed_ = true; }
+
   const HWBatchKey& GetBatchKey() const { return batch_key_; }
 
   bool WritesDepth() const { return batch_key_.write_depth; }
@@ -35,6 +39,7 @@ class HWBatch : public HWDynamicDraw {
  private:
   HWBatchKey batch_key_;
   uint32_t instance_count_ = 0;
+  bool sealed_ = false;
 };
 
 }  // namespace skity

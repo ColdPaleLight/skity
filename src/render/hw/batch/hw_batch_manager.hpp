@@ -56,7 +56,7 @@ class HWBatchManager {
       HWDraw* node = draw_ops[draw_ops.size() - 1 - step];
       if (node->IsBatch()) {
         auto* candidate = static_cast<HWBatch*>(node);
-        if (candidate->GetBatchKey() == key &&
+        if (!candidate->IsSealed() && candidate->GetBatchKey() == key &&
             candidate->GetBatchInstanceCount() < kMaxInstancesPerBatch &&
             (!key.requires_non_overlapping ||
              !candidate->GetBatchBounds().Intersects(bounds)) &&
@@ -83,7 +83,7 @@ class HWBatchManager {
       if (key.write_depth) {
         for (uint32_t i = 0; i < active_opaque_count_; ++i) {
           HWBatch* candidate = active_opaque_batches_[i];
-          if (candidate->GetBatchKey() == key &&
+          if (!candidate->IsSealed() && candidate->GetBatchKey() == key &&
               candidate->GetBatchInstanceCount() < kMaxInstancesPerBatch &&
               try_append(static_cast<BatchT*>(candidate))) {
             candidate->MutableBatchBounds().Add(bounds);
@@ -114,8 +114,12 @@ class HWBatchManager {
     draw_ops.emplace_back(created);
     ++stats_.created_batch_count;
 
-    if (enable_merging && key.write_depth) {
-      RegisterOpaqueBatch(created);
+    if (enable_merging) {
+      if (key.write_depth) {
+        RegisterOpaqueBatch(created);
+      }
+    } else {
+      created->Seal();
     }
     return true;
   }
