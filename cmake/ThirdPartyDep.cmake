@@ -78,10 +78,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "OHOS" OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR EM
 
   if(TARGET jsoncpp_static)
     target_compile_options(jsoncpp_static PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden)
-    target_link_libraries(skity PUBLIC jsoncpp_static)
+    target_link_libraries(skity PUBLIC $<BUILD_INTERFACE:jsoncpp_static>)
   elseif(TARGET jsoncpp_lib)
     target_compile_options(jsoncpp_lib PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden)
-    target_link_libraries(skity PUBLIC jsoncpp_lib)
+    target_link_libraries(skity PUBLIC $<BUILD_INTERFACE:jsoncpp_lib>)
   endif()
 
 endif()

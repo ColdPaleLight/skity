@@ -5,13 +5,20 @@
 #include "src/gpu/web/gpu_surface_web.hpp"
 
 #include "src/gpu/web/gpu_context_impl_web.hpp"
+#include "src/gpu/web/gpu_device_web.hpp"
+#include "src/gpu/web/gpu_texture_web.hpp"
 #include "src/render/hw/web/web_root_layer.hpp"
 
 namespace skity {
 
 GPUSurfaceImplWEB::GPUSurfaceImplWEB(const GPUSurfaceDescriptor& desc,
-                                     GPUContextImpl* ctx, WGPUTexture texture)
-    : GPUSurfaceImpl(desc, ctx), texture_(texture) {}
+                                     GPUContextImpl* ctx, WGPUTexture texture,
+                                     std::shared_ptr<GPUTexture> intermediate)
+    : GPUSurfaceImpl(desc, ctx),
+      texture_(texture),
+      intermediate_(std::move(intermediate)) {
+  wgpuTextureAddRef(texture_);
+}
 
 GPUSurfaceImplWEB::~GPUSurfaceImplWEB() { wgpuTextureRelease(texture_); }
 
@@ -32,17 +39,79 @@ GPUBackendType GPUSurfaceImplWEB::GetBackendType() const {
   return GPUBackendType::kWebGPU;
 }
 
-HWRootLayer* GPUSurfaceImplWEB::OnBeginNextFrame(bool) {
-  auto root_layer = GetArenaAllocator()->Make<WebRootLayer>(
-      static_cast<uint32_t>(GetWidth() * ContentScale()),
-      static_cast<uint32_t>(GetHeight() * ContentScale()),
-      Rect::MakeWH(GetWidth(), GetHeight()), GetGPUFormat(), texture_);
+std::shared_ptr<Pixmap> GPUSurfaceImplWEB::ReadPixels(const Rect& rect) {
+#ifdef SKITY_DAWN
+  if (rect.IsEmpty() || !rect.IsFinite() || rect.Left() < 0 || rect.Top() < 0 ||
+      rect.Right() > wgpuTextureGetWidth(texture_) ||
+      rect.Bottom() > wgpuTextureGetHeight(texture_)) {
+    return {};
+  }
+  Rect bounds = rect;
+  bounds.RoundOut();
+  GPURegion region{static_cast<uint32_t>(bounds.Left()),
+                   static_cast<uint32_t>(bounds.Top()),
+                   static_cast<uint32_t>(bounds.Width()),
+                   static_cast<uint32_t>(bounds.Height())};
+  auto* device = static_cast<GPUDeviceWEB*>(GetGPUContext()->GetGPUDevice());
+  auto data = device->ReadPixels(texture_, region);
+  if (!data) {
+    return {};
+  }
+  auto type = GetGPUFormat() == GPUTextureFormat::kBGRA8Unorm
+                  ? ColorType::kBGRA
+                  : ColorType::kRGBA;
+  auto pixels =
+      std::make_shared<Pixmap>(std::move(data), region.width, region.height,
+                               AlphaType::kPremul_AlphaType, type);
+  pixels->SetColorInfo(AlphaType::kPremul_AlphaType, type, GetColorSpace());
+  return pixels;
+#else
+  return {};
+#endif
+}
 
-  root_layer->SetClearSurface(true);  // do not support retain mode surface
+#ifdef SKITY_DAWN
+Canvas* GPUSurfaceImplWEB::LockCanvas(bool clear) {
+  auto* device = static_cast<GPUDeviceWEB*>(GetGPUContext()->GetGPUDevice());
+  if (!device->GetFrameQueue().IsHealthy()) {
+    GetGPUContext()->TriggerErrorCallback(GPUError::kGPUError,
+                                          "Dawn device unavailable");
+    return nullptr;
+  }
+  return GPUSurfaceImpl::LockCanvas(clear);
+}
+#endif
+
+HWRootLayer* GPUSurfaceImplWEB::OnBeginNextFrame(bool clear) {
+  auto color =
+      intermediate_
+          ? static_cast<GPUTextureWEB*>(intermediate_.get())->GetTexture()
+          : texture_;
+  auto root_layer = GetArenaAllocator()->Make<WebRootLayer>(
+      wgpuTextureGetWidth(texture_), wgpuTextureGetHeight(texture_),
+      Rect::MakeWH(GetWidth(), GetHeight()), GetGPUFormat(), color,
+      intermediate_ ? texture_ : nullptr);
+
+  root_layer->SetClearSurface(clear || GetSampleCount() > 1);
   root_layer->SetSampleCount(GetSampleCount());
   root_layer->SetArenaAllocator(GetArenaAllocator());
 
+  if (!clear && GetSampleCount() > 1 &&
+      root_layer->SupportsTextureCopyDstRead()) {
+    root_layer->SetColorSpace(GetColorSpace());
+    root_layer->LoadPreviousFrame();
+  }
   return root_layer;
+}
+
+void GPUSurfaceImplWEB::OnFlush() {
+#ifdef SKITY_DAWN
+  auto* device = static_cast<GPUDeviceWEB*>(GetGPUContext()->GetGPUDevice());
+  if (!device->GetFrameQueue().EndFrame(device->GetQueue())) {
+    GetGPUContext()->TriggerErrorCallback(
+        GPUError::kGPUError, "Dawn queue failed, timed out or device lost");
+  }
+#endif
 }
 
 }  // namespace skity

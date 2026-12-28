@@ -123,11 +123,14 @@
     for (id<MTLCommandBuffer> buffer in self.commandBuffers) {
       while (buffer.status != MTLCommandBufferStatusCompleted) {
         end = CFAbsoluteTimeGetCurrent();
-        assert(buffer.status != MTLCommandBufferStatusError);
-        assert(end - start < 5);
+        if (buffer.status == MTLCommandBufferStatusError || end - start >= 5) {
+          _failed = YES;
+          return NO;
+        }
       }
     }
   }
+  return !_failed;
 }
 
 @end

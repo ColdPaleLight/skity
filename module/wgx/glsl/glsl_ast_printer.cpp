@@ -425,6 +425,8 @@ void AstPrinter::Visit(ast::Expression* expression) {
         WriteType(inner_type);
         ss_ << "[" << static_cast<ast::IntLiteralExp*>(array.size)->value
             << "]";
+      } else if (call->ident->ident->name == "atan2") {
+        ss_ << "atan";
       } else {
         WriteType(type);
       }

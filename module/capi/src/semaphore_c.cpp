@@ -44,11 +44,11 @@ skity_result skity_semaphore_import(skity_context context,
   if (sem == nullptr || ctx == nullptr || info == nullptr) {
     return SKITY_ERROR_INVALID_HANDLE;
   }
+  const skity::GPUSemaphoreImportInfo* native = nullptr;
+#if defined(SKITY_VULKAN)
   auto st = info->p_next != nullptr
                 ? *static_cast<const skity_structure_type*>(info->p_next)
                 : SKITY_STRUCTURE_TYPE_SEMAPHORE_IMPORT_INFO;
-  const skity::GPUSemaphoreImportInfo* native = nullptr;
-#if defined(SKITY_VULKAN)
   skity::GPUSemaphoreImportInfoVK vk_info{};
   if (st == SKITY_STRUCTURE_TYPE_SEMAPHORE_IMPORT_INFO_VK) {
     const auto* ext =

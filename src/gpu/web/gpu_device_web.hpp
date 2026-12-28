@@ -7,7 +7,12 @@
 
 #include <webgpu/webgpu.h>
 
+#include <map>
+
 #include "src/gpu/gpu_device.hpp"
+#ifdef SKITY_DAWN
+#include "src/gpu/web/gpu_queue_dawn.hpp"
+#endif
 
 namespace skity {
 
@@ -15,7 +20,12 @@ class GPUDeviceWEB : public GPUDevice {
  public:
   GPUDeviceWEB(WGPUDevice device, WGPUQueue queue);
 
-  ~GPUDeviceWEB() override = default;
+  ~GPUDeviceWEB() override;
+
+  bool BlitTexture(WGPUCommandEncoder encoder, WGPUTexture src,
+                   uint32_t src_level, WGPUTexture dst, uint32_t dst_level);
+
+  WGPUQueue GetQueue() const { return queue_; }
 
   bool CanUseMSAA() override { return true; }
 
@@ -53,10 +63,22 @@ class GPUDeviceWEB : public GPUDevice {
 
   WGPUDevice GetDevice() const { return device_; }
 
+#ifdef SKITY_DAWN
+  DawnFrameQueue& GetFrameQueue() { return frame_queue_; }
+
+  std::shared_ptr<Data> ReadPixels(WGPUTexture texture,
+                                   const GPURegion& region) const;
+#endif
+
  private:
   WGPUDevice device_;
   WGPUQueue queue_;
   WGPULimits limits_ = {};
+  std::map<WGPUTextureFormat, WGPURenderPipeline> blit_pipelines_;
+  WGPUSampler blit_sampler_ = nullptr;
+#ifdef SKITY_DAWN
+  DawnFrameQueue frame_queue_{device_};
+#endif
 };
 
 }  // namespace skity

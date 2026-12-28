@@ -14,7 +14,8 @@ namespace skity {
 class GPUSurfaceImplWEB : public GPUSurfaceImpl {
  public:
   GPUSurfaceImplWEB(const GPUSurfaceDescriptor& desc, GPUContextImpl* ctx,
-                    WGPUTexture texture);
+                    WGPUTexture texture,
+                    std::shared_ptr<GPUTexture> intermediate);
 
   ~GPUSurfaceImplWEB() override;
 
@@ -22,17 +23,29 @@ class GPUSurfaceImplWEB : public GPUSurfaceImpl {
 
   GPUBackendType GetBackendType() const override;
 
-  std::shared_ptr<Pixmap> ReadPixels(const skity::Rect& rect) override {
-    return {};
+  std::shared_ptr<Pixmap> ReadPixels(const Rect& rect) override;
+
+#ifdef SKITY_DAWN
+  Canvas* LockCanvas(bool clear) override;
+
+  // The presenter observes the one-shot frame without extending its lifetime.
+  std::weak_ptr<GPUSurface> TrackAcquisition() {
+    acquired_ = std::shared_ptr<GPUSurface>(this, [](GPUSurface*) {});
+    return acquired_;
   }
+#endif
 
  protected:
   HWRootLayer* OnBeginNextFrame(bool clear) override;
 
-  void OnFlush() override {}
+  void OnFlush() override;
 
  private:
+#ifdef SKITY_DAWN
+  std::shared_ptr<GPUSurface> acquired_;
+#endif
   WGPUTexture texture_;
+  std::shared_ptr<GPUTexture> intermediate_;
 };
 
 }  // namespace skity

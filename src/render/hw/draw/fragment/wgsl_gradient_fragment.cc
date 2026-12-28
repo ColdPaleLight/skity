@@ -88,7 +88,7 @@ void WGSLGradientFragment::WriteFSFunctionsAndStructs(
         var bias: f32 = sweep_pts.z;
         var scale: f32 = sweep_pts.w;
         var cood: vec2<f32> = v_pos - center;
-        var angle: f32 = atan(-cood.y, -cood.x);
+        var angle: f32 = atan2(-cood.y, -cood.x);
         var t: f32 = (angle * k1Over2Pi + 0.5 + bias) * scale;
 
         var color: vec4<f32> = calculate_gradient_color(t);

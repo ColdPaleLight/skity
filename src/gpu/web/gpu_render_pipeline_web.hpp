@@ -7,6 +7,8 @@
 
 #include <webgpu/webgpu.h>
 
+#include <vector>
+
 #include "src/gpu/gpu_render_pipeline.hpp"
 
 namespace skity {
@@ -17,13 +19,20 @@ class GPURenderPipelineWeb : public GPURenderPipeline {
                        WGPURenderPipeline pipeline);
   ~GPURenderPipelineWeb() override;
 
+  WGPUBindGroupLayout GetBindGroupLayout(uint32_t group);
+
+  bool UsesDynamicOffsets() const { return dynamic_offsets_; }
+
   WGPURenderPipeline GetRenderPipeline() const { return pipeline_; }
 
   static std::unique_ptr<GPURenderPipeline> Create(
-      WGPUDevice device, const GPURenderPipelineDescriptor& desc);
+      WGPUDevice device, const GPURenderPipelineDescriptor& desc,
+      const WGPULimits& limits);
 
  private:
   WGPURenderPipeline pipeline_;
+  bool dynamic_offsets_ = false;
+  std::vector<WGPUBindGroupLayout> layouts_;
 };
 
 }  // namespace skity

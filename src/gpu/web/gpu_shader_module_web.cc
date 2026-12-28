@@ -8,11 +8,15 @@
 
 namespace skity {
 
+#ifdef SKITY_LOG
 namespace {
 
 void ShaderCompileCallback(WGPUCompilationInfoRequestStatus,
                            struct WGPUCompilationInfo const* compilationInfo,
                            void*, void*) {
+  if (!compilationInfo) {
+    return;
+  }
   for (size_t i = 0; i < compilationInfo->messageCount; i++) {
     auto message = compilationInfo->messages + i;
 
@@ -33,6 +37,7 @@ void ShaderCompileCallback(WGPUCompilationInfoRequestStatus,
 }
 
 }  // namespace
+#endif
 
 GPUShaderModuleWEB::GPUShaderModuleWEB(GPUShaderModule& base,
                                        WGPUShaderModule shader_module)

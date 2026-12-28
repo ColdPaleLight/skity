@@ -18,14 +18,16 @@ namespace skity {
 
 GPUDeviceWEB::GPUDeviceWEB(WGPUDevice device, WGPUQueue queue)
     : device_(device), queue_(queue), limits_() {
-  const bool has_limits =
-      wgpuDeviceGetLimits(device_, &limits_) == WGPUStatus_Success;
+  if (wgpuDeviceGetLimits(device_, &limits_) != WGPUStatus_Success) {
+    return;
+  }
   const bool has_core_features =
       wgpuDeviceHasFeature(device_, WGPUFeatureName_CoreFeaturesAndLimits);
 
   auto gpu_caps = std::make_unique<GPUCaps>();
   gpu_caps->supports_framebuffer_fetch = false;
-  if (has_limits && limits_.maxStorageBuffersPerShaderStage > 0) {
+  gpu_caps->requires_msaa_resolve_copy = true;
+  if (limits_.maxStorageBuffersPerShaderStage > 0) {
     // Skity buffer views use 32-bit byte offsets and ranges.
     gpu_caps->max_buffer_size = static_cast<uint32_t>(
         std::min<uint64_t>(limits_.maxBufferSize, UINT32_MAX));
@@ -57,16 +59,12 @@ std::shared_ptr<GPUShaderFunction> GPUDeviceWEB::CreateShaderFunction(
   auto shader_source =
       reinterpret_cast<const GPUShaderSourceWGX*>(desc.shader_source);
 
-  if (shader_source == nullptr || shader_source->module == nullptr) {
+  if (!shader_source || !shader_source->module || !shader_source->entry_point) {
     return {};
   }
 
   auto wgpu_module =
-      dynamic_cast<const GPUShaderModuleWEB*>(shader_source->module.get());
-
-  if (!wgpu_module) {
-    return {};
-  }
+      static_cast<const GPUShaderModuleWEB*>(shader_source->module.get());
 
   auto groups =
       wgpu_module->GetProgram()->GetWGSLBindGroups(shader_source->entry_point);
@@ -81,17 +79,20 @@ std::shared_ptr<GPUShaderFunction> GPUDeviceWEB::CreateShaderFunction(
 
 std::unique_ptr<GPURenderPipeline> GPUDeviceWEB::CreateRenderPipeline(
     const GPURenderPipelineDescriptor& desc) {
-  return GPURenderPipelineWeb::Create(device_, desc);
+  return GPURenderPipelineWeb::Create(device_, desc, limits_);
 }
 
 std::unique_ptr<GPURenderPipeline> GPUDeviceWEB::ClonePipeline(
     GPURenderPipeline* base, const GPURenderPipelineDescriptor& desc) {
   // all depth stencil state and blend state are immutable in webgpu
   // just recreate a new pipeline
-  return GPURenderPipelineWeb::Create(device_, desc);
+  return GPURenderPipelineWeb::Create(device_, desc, limits_);
 }
 
 std::shared_ptr<GPUCommandBuffer> GPUDeviceWEB::CreateCommandBuffer() {
+#ifdef SKITY_DAWN
+  if (!frame_queue_.IsHealthy()) return {};
+#endif
   WGPUCommandEncoderDescriptor desc = {};
 
   WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device_, &desc);
@@ -110,6 +111,9 @@ std::shared_ptr<GPUSampler> GPUDeviceWEB::CreateSampler(
 
 std::shared_ptr<GPUTexture> GPUDeviceWEB::CreateTexture(
     const GPUTextureDescriptor& desc) {
+#ifdef SKITY_DAWN
+  if (!frame_queue_.IsHealthy()) return {};
+#endif
   return GPUTextureWEB::Create(this, desc);
 }
 

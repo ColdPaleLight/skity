@@ -260,6 +260,9 @@ typedef enum {
                                                     creation info */
   SKITY_STRUCTURE_TYPE_SURFACE_RENDER_OPTIONS,   /**< surface render options
                                                     (color management) */
+  SKITY_STRUCTURE_TYPE_SURFACE_CREATE_INFO_WEBGPU,
+  SKITY_STRUCTURE_TYPE_BACKEND_TEXTURE_INFO_WEBGPU,
+  SKITY_STRUCTURE_TYPE_PRESENTER_CREATE_INFO_WEBGPU,
 } skity_structure_type;
 
 /**

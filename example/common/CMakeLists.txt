@@ -30,6 +30,22 @@ if (${SKITY_GL_BACKEND})
   )
 endif()
 
+if(SKITY_DAWN_BACKEND)
+  target_sources(skity_example_common PRIVATE
+    dawn/dawn_device.hpp
+    dawn/window_dawn.cc
+    dawn/window_dawn.hpp
+  )
+  if(APPLE)
+    target_sources(skity_example_common PRIVATE dawn/surface_macos.mm)
+    target_link_libraries(skity_example_common PRIVATE "-framework QuartzCore")
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set_property(SOURCE dawn/window_dawn.cc APPEND PROPERTY COMPILE_DEFINITIONS
+      $<$<BOOL:${GLFW_BUILD_X11}>:GLFW_EXPOSE_NATIVE_X11>
+      $<$<BOOL:${GLFW_BUILD_WAYLAND}>:GLFW_EXPOSE_NATIVE_WAYLAND>)
+  endif()
+endif()
+
 if (${SKITY_MTL_BACKEND})
   target_compile_definitions(skity_example_common PUBLIC -DSKITY_EXAMPLE_MTL_BACKEND=1)
 

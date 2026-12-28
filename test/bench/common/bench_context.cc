@@ -17,6 +17,10 @@
 
 namespace skity {
 
+#ifdef SKITY_DAWN
+std::shared_ptr<BenchContext> CreateBenchContextDawn();
+#endif
+
 std::shared_ptr<BenchContext> BenchContext::Create(GPUBackendType type) {
 #ifdef SKITY_BENCH_MTL_BACKEND
   if (GPUBackendType::kMetal == type) {
@@ -27,6 +31,11 @@ std::shared_ptr<BenchContext> BenchContext::Create(GPUBackendType type) {
 #ifdef SKITY_BENCH_GL_BACKEND
   if (GPUBackendType::kOpenGL == type) {
     return CreateBenchContextGL(GetGLProcLoader());
+  }
+#endif
+#ifdef SKITY_DAWN
+  if (GPUBackendType::kWebGPU == type) {
+    return CreateBenchContextDawn();
   }
 #endif
   return nullptr;

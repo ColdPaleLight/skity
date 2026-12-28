@@ -15,40 +15,38 @@
 
 namespace skity {
 
-GPUBlitPassWEB::GPUBlitPassWEB(WGPUDevice device, WGPUCommandEncoder encoder,
-                               GPUCommandBufferWEB* command_buffer)
-    : device_(device), encoder_(encoder), command_buffer_(command_buffer) {
-  // Add ref to encoder_ to make sure it is not destroyed
-  wgpuCommandEncoderAddRef(encoder_);
-  // Queue writes are used instead of mappedAtCreation staging below, so the
-  // blit pass needs its own queue reference.
-  queue_ = wgpuDeviceGetQueue(device_);
-}
+GPUBlitPassWEB::GPUBlitPassWEB(WGPUDevice device,
+                               std::shared_ptr<GPUCommandBufferWEB> command)
+    : device_(device),
+      queue_(wgpuDeviceGetQueue(device)),
+      command_(std::move(command)) {}
 
-GPUBlitPassWEB::~GPUBlitPassWEB() {
-  wgpuCommandEncoderRelease(encoder_);
-  wgpuQueueRelease(queue_);
-}
+GPUBlitPassWEB::~GPUBlitPassWEB() { wgpuQueueRelease(queue_); }
 
 bool GPUBlitPassWEB::UploadTextureData(std::shared_ptr<GPUTexture> texture,
                                        uint32_t offset_x, uint32_t offset_y,
                                        uint32_t width, uint32_t height,
                                        void* data) {
-  auto texture_web = dynamic_cast<GPUTextureWEB*>(texture.get());
+  if (!command_->IsRecording()) return false;
+  auto texture_web = static_cast<GPUTextureWEB*>(texture.get());
   if (!IsValidTextureUpload(texture.get(), offset_x, offset_y, width, height,
                             data) ||
-      !texture_web || !texture_web->GetTexture() || !queue_ || !encoder_ ||
-      !command_buffer_) {
+      !texture_web->GetTexture() || !queue_ || !command_->GetEncoder() ||
+      !(wgpuTextureGetUsage(texture_web->GetTexture()) &
+        WGPUTextureUsage_CopyDst)) {
+    command_->Abort();
     return false;
   }
   const size_t row_bytes = size_t(width) * GetTextureFormatBytesPerPixel(
                                                texture->GetDescriptor().format);
   // CopyBufferToTexture requires a 256-byte row pitch.
   if (row_bytes > std::numeric_limits<uint32_t>::max() - 255u) {
+    command_->Abort();
     return false;
   }
   const uint32_t pitch = (static_cast<uint32_t>(row_bytes) + 255u) & ~255u;
   if (pitch > std::numeric_limits<size_t>::max() / height) {
+    command_->Abort();
     return false;
   }
   const size_t size = size_t(pitch) * height;
@@ -65,6 +63,7 @@ bool GPUBlitPassWEB::UploadTextureData(std::shared_ptr<GPUTexture> texture,
   if (pitch != row_bytes) {
     staging.reset(new (std::nothrow) uint8_t[size]());
     if (!staging) {
+      command_->Abort();
       return false;
     }
     for (uint32_t y = 0; y < height; ++y) {
@@ -85,6 +84,7 @@ bool GPUBlitPassWEB::UploadTextureData(std::shared_ptr<GPUTexture> texture,
   WGPUBuffer stage_buffer = wgpuDeviceCreateBuffer(device_, &desc);
 
   if (!stage_buffer) {
+    command_->Abort();
     return false;
   }
 
@@ -106,34 +106,78 @@ bool GPUBlitPassWEB::UploadTextureData(std::shared_ptr<GPUTexture> texture,
 
   WGPUExtent3D copy_size = {width, height, 1};
 
-  wgpuCommandEncoderCopyBufferToTexture(encoder_, &src_info, &dst_info,
-                                        &copy_size);
+  wgpuCommandEncoderCopyBufferToTexture(command_->GetEncoder(), &src_info,
+                                        &dst_info, &copy_size);
 
-  command_buffer_->RecordStageBuffer(stage_buffer);
+  // The encoder retains storage until the copy has finished.
+  wgpuBufferRelease(stage_buffer);
   return true;
 }
 
 void GPUBlitPassWEB::UploadBufferData(GPUBuffer* buffer, void* data,
                                       size_t size) {
-  auto buffer_web = dynamic_cast<GPUBufferWEB*>(buffer);
+  if (!command_->IsRecording() || !size) return;
+  auto buffer_web = static_cast<GPUBufferWEB*>(buffer);
 
-  if (!buffer_web) {
-    // check buffer is valid
+  if (!buffer_web || !data || size % 4 != 0) {
+    command_->Abort();
     return;
   }
 
   buffer_web->ResizeIfNeeded(device_, size);
+  if (!buffer_web->GetBuffer()) {
+    command_->Abort();
+    return;
+  }
 
   // Upload with a queue write; it happens before any later submit, so the
-  // encoded commands observe the new contents just like the previous
-  // stage-buffer copy did. See UploadTextureData for why the mapped staging
-  // path must not be used.
+  // encoded commands observe the new contents.
   wgpuQueueWriteBuffer(queue_, buffer_web->GetBuffer(), 0, data, size);
 }
 
 void GPUBlitPassWEB::GenerateMipmaps(
     const std::shared_ptr<GPUTexture>& texture) {
-  // TODO(skity): generate mipmaps manually
+  if (!command_->IsRecording()) return;
+  if (!texture || !static_cast<GPUTextureWEB*>(texture.get())
+                       ->GenerateMipmaps(command_->GetEncoder())) {
+    command_->Abort();
+  }
+}
+
+void GPUBlitPassWEB::CopyTextureToTexture(std::shared_ptr<GPUTexture> src,
+                                          std::shared_ptr<GPUTexture> dst,
+                                          const TextureCopyRegion& region) {
+  if (!command_->IsRecording()) return;
+  const auto fits = [&region](const GPUTextureDescriptor& desc, uint32_t x,
+                              uint32_t y) {
+    return desc.sample_count == 1 && region.width <= desc.width &&
+           region.height <= desc.height && x <= desc.width - region.width &&
+           y <= desc.height - region.height;
+  };
+  if (!src || !dst || !region.width || !region.height ||
+      !fits(src->GetDescriptor(), region.src_x, region.src_y) ||
+      !fits(dst->GetDescriptor(), region.dst_x, region.dst_y)) {
+    command_->Abort();
+    return;
+  }
+  WGPUTexelCopyTextureInfo from{};
+  from.texture = static_cast<GPUTextureWEB*>(src.get())->GetTexture();
+  from.origin = {region.src_x, region.src_y, 0};
+  from.aspect = WGPUTextureAspect_All;
+  WGPUTexelCopyTextureInfo to{};
+  to.texture = static_cast<GPUTextureWEB*>(dst.get())->GetTexture();
+  to.origin = {region.dst_x, region.dst_y, 0};
+  to.aspect = WGPUTextureAspect_All;
+  WGPUExtent3D extent{region.width, region.height, 1};
+  if (from.texture == to.texture ||
+      wgpuTextureGetFormat(from.texture) != wgpuTextureGetFormat(to.texture) ||
+      !(wgpuTextureGetUsage(from.texture) & WGPUTextureUsage_CopySrc) ||
+      !(wgpuTextureGetUsage(to.texture) & WGPUTextureUsage_CopyDst)) {
+    command_->Abort();
+    return;
+  }
+  wgpuCommandEncoderCopyTextureToTexture(command_->GetEncoder(), &from, &to,
+                                         &extent);
 }
 
 void GPUBlitPassWEB::End() {}

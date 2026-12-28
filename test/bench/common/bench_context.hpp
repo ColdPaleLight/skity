@@ -29,6 +29,7 @@ class BenchContext {
   GPUContext* GetGPUContext() const { return gpu_context_.get(); }
 
   virtual void WaitTillFinished() {}
+  virtual bool IsHealthy() const { return true; }
 
  protected:
   std::unique_ptr<GPUContext> gpu_context_;

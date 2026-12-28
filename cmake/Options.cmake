@@ -7,6 +7,13 @@ include(CMakeDependentOption)
 option(SKITY_HW_RENDERER "option for gpu raster" ON)
 option(SKITY_SW_RENDERER "option for cpu raster" ON)
 option(SKITY_GL_BACKEND "option for opengl backend" ON)
+option(SKITY_DAWN_BACKEND "Enable native WebGPU via Dawn" OFF)
+
+option(SKITY_DAWN_FETCH "Fetch a pinned Dawn release for the target platform" OFF)
+
+if(SKITY_DAWN_BACKEND AND (NOT SKITY_HW_RENDERER OR EMSCRIPTEN))
+  message(FATAL_ERROR "SKITY_DAWN_BACKEND requires a native build with SKITY_HW_RENDERER=ON")
+endif()
 
 # Highway-backed SIMD accelerator for the software renderer. Size-sensitive
 # builds turn this off and fall back to the scalar path; requires the

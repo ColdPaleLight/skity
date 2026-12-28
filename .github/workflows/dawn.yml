@@ -1,0 +1,74 @@
+# Copyright 2021 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+name: Dawn hardware validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      soak:
+        description: Include the 30-minute offscreen resize and submission test
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  dawn-macos:
+    runs-on: lynx-darwin-15.6.1-medium
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: ./.github/actions/sync-deps
+        with:
+          cache-backend: 'lynx-infra'
+      - name: Configure Dawn and native backends
+        run: |
+          echo "$PWD/buildtools/cmake/CMake.app/Contents/bin" >> "$GITHUB_PATH"
+          export PATH="$PWD/buildtools/cmake/CMake.app/Contents/bin:$PATH"
+          cmake -B out/dawn -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release \
+            -DSKITY_TEST=ON -DSKITY_EXAMPLE=ON -DSKITY_GOLDEN_GUI=OFF \
+            -DSKITY_MTL_BACKEND=ON -DSKITY_VK_BACKEND=ON -DSKITY_GL_BACKEND=ON \
+            -DSKITY_DAWN_BACKEND=ON -DSKITY_DAWN_FETCH=ON \
+            -DSKITY_TEST_BENCH=ON -DSKITY_TEST_GOLDEN=ON -DSKITY_CODEC_MODULE=ON -DSKITY_IO_MODULE=ON
+      - name: Unit and visual regression tests
+        run: |
+          mkdir -p out/reports
+          python3 tools/test-runner.py --build-dir=out/dawn --no-configure --backend=dawn --suite=unit \
+            --filter='WebGPU.*:Dawn*.*:ShaderWriter.*'
+          cp out/dawn/agent_test_report.json out/reports/dawn-unit.json
+          cp out/dawn/gtest_report_0.json out/reports/dawn-unit-cases.json
+          for suite in golden-shape golden-text; do
+            python3 tools/test-runner.py --build-dir=out/dawn --no-configure --backend=dawn --suite="$suite"
+            cp out/dawn/agent_test_report.json "out/reports/dawn-$suite.json"
+            cp out/dawn/gtest_report_0.json "out/reports/dawn-$suite-cases.json"
+          done
+          for suite in golden-shape golden-text; do
+            python3 tools/test-runner.py --build-dir=out/dawn --run-only --backend=metal --suite="$suite"
+            cp out/dawn/agent_test_report.json "out/reports/metal-$suite.json"
+          done
+      - name: Installed SDK
+        run: python3 tools/test-runner.py --suite=dawn-sdk --build-dir=out/dawn-sdk
+      - name: Compare Dawn and Metal
+        run: |
+          python3 tools/test-runner.py --suite=hw-bench --backend=dawn --no-configure --build-dir=out/dawn \
+            --filter='^(Tiger_1000|Flutter_01|CanvasMark_.*|GlyphGrid|ImageGrid|BlendLayers)_(Dawn|Metal)_(MSAA|NoAA|CoverageAA)$'
+          cp out/dawn/agent_test_report.json out/reports/hw-bench.json
+      - name: Continuous rendering
+        if: inputs.soak
+        env:
+          SKITY_DAWN_SOAK_SECONDS: '1800'
+        run: python3 tools/test-runner.py --suite=unit --backend=dawn --build-dir=out/dawn --filter=DawnTest.ResizeAndSubmit --run-only
+      - name: Save validation evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dawn-macos
+          path: |
+            out/reports/
+            out/dawn/agent_test_report.json
+            out/dawn/gtest_report_*.json
+            out/dawn/golden_failures/
+            out/dawn-sdk/agent_test_report.json

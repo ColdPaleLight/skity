@@ -44,6 +44,9 @@ class Window {
     kNone,
     kSoftware,
     kOpenGL,
+#ifdef SKITY_DAWN
+    kDawn,
+#endif
     kMetal,
     kVulkan,
     kDirectX,
@@ -70,11 +73,15 @@ class Window {
                                               std::string title,
                                               AAMode aa_mode);
 
-  void Show(WindowClient& client);
+  bool Show(WindowClient& client);
 
   virtual Backend GetBackend() const = 0;
 
   void GetCursorPos(double& x, double& y) const;
+
+  void RequestClose() const {
+    glfwSetWindowShouldClose(native_window_, GLFW_TRUE);
+  }
 
  protected:
   const std::string& GetTitle() const { return title_; }
@@ -96,6 +103,8 @@ class Window {
   void ResetGPUContext() { gpu_context_.reset(); }
 
   bool Init();
+  bool InitGPUContext();
+  bool RestartGPUContext(WindowClient& client);
 
   virtual bool OnInit() = 0;
 
@@ -104,6 +113,8 @@ class Window {
   virtual std::unique_ptr<skity::GPUContext> CreateGPUContext() = 0;
 
   virtual void OnShow() = 0;
+
+  virtual bool DrawFrame(WindowClient& client);
 
   virtual skity::Canvas* AquireCanvas() = 0;
 

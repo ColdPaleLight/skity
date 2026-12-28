@@ -12,7 +12,7 @@ namespace skity {
 namespace {
 
 struct VertexBufferLayout {
-  WGPUVertexBufferLayout layout;
+  WGPUVertexBufferLayout layout = {};
   std::vector<WGPUVertexAttribute> attributes;
 
   explicit VertexBufferLayout(const GPUVertexBufferLayout& l) {
@@ -134,6 +134,52 @@ WGPUDepthStencilState GetDepthStencilStatus(
   return status;
 }
 
+// Solid-color and path draws frequently differ only in uniform offsets.
+// Keep automatic layouts for sampled textures, sparse groups and devices
+// without enough dynamic slots.
+WGPUPipelineLayout MakeDynamicLayout(
+    WGPUDevice device, const GPURenderPipeline& pipeline,
+    const WGPULimits& limits, std::vector<WGPUBindGroupLayout>& layouts) {
+  const auto& groups = pipeline.GetBindGroups();
+  if (groups.empty() || groups.size() > limits.maxBindGroups) return nullptr;
+  size_t count = 0;
+  for (const auto& group : groups) {
+    if (group.group >= groups.size()) return nullptr;
+    count += group.entries.size();
+    for (const auto& entry : group.entries) {
+      if (entry.type != wgx::BindingType::kUniformBuffer) return nullptr;
+    }
+  }
+  if (count > limits.maxDynamicUniformBuffersPerPipelineLayout) return nullptr;
+
+  layouts.resize(groups.size());
+  for (const auto& group : groups) {
+    std::vector<WGPUBindGroupLayoutEntry> bindings;
+    for (const auto& entry : group.entries) {
+      WGPUBindGroupLayoutEntry binding = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+      binding.binding = entry.binding;
+      if (entry.stage & wgx::ShaderStage_kVertex) {
+        binding.visibility |= WGPUShaderStage_Vertex;
+      }
+      if (entry.stage & wgx::ShaderStage_kFragment) {
+        binding.visibility |= WGPUShaderStage_Fragment;
+      }
+      binding.buffer.type = WGPUBufferBindingType_Uniform;
+      binding.buffer.hasDynamicOffset = true;
+      bindings.push_back(binding);
+    }
+    WGPUBindGroupLayoutDescriptor desc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    desc.entryCount = bindings.size();
+    desc.entries = bindings.data();
+    layouts[group.group] = wgpuDeviceCreateBindGroupLayout(device, &desc);
+    if (!layouts[group.group]) return nullptr;
+  }
+  WGPUPipelineLayoutDescriptor desc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+  desc.bindGroupLayoutCount = layouts.size();
+  desc.bindGroupLayouts = layouts.data();
+  return wgpuDeviceCreatePipelineLayout(device, &desc);
+}
+
 }  // namespace
 
 GPURenderPipelineWeb::GPURenderPipelineWeb(
@@ -141,23 +187,37 @@ GPURenderPipelineWeb::GPURenderPipelineWeb(
     : GPURenderPipeline(desc), pipeline_(pipeline) {}
 
 GPURenderPipelineWeb::~GPURenderPipelineWeb() {
-  wgpuRenderPipelineRelease(pipeline_);
+  for (auto layout : layouts_) {
+    if (layout) wgpuBindGroupLayoutRelease(layout);
+  }
+  if (pipeline_) wgpuRenderPipelineRelease(pipeline_);
+}
+
+WGPUBindGroupLayout GPURenderPipelineWeb::GetBindGroupLayout(uint32_t group) {
+  if (layouts_.size() <= group) {
+    layouts_.resize(group + 1);
+  }
+  if (!layouts_[group]) {
+    layouts_[group] = wgpuRenderPipelineGetBindGroupLayout(pipeline_, group);
+  }
+  return layouts_[group];
 }
 
 std::unique_ptr<GPURenderPipeline> GPURenderPipelineWeb::Create(
-    WGPUDevice device, const GPURenderPipelineDescriptor& desc) {
+    WGPUDevice device, const GPURenderPipelineDescriptor& desc,
+    const WGPULimits& limits) {
   WGPURenderPipelineDescriptor wgpu_desc = {};
   const std::string& label = desc.label.ToString();
   wgpu_desc.label.data = label.c_str();
   wgpu_desc.label.length = label.size();
 
   auto vs_function =
-      dynamic_cast<const GPUShaderFunctionWeb*>(desc.vertex_function.get());
+      static_cast<const GPUShaderFunctionWeb*>(desc.vertex_function.get());
 
   auto fs_function =
-      dynamic_cast<const GPUShaderFunctionWeb*>(desc.fragment_function.get());
+      static_cast<const GPUShaderFunctionWeb*>(desc.fragment_function.get());
 
-  if (!vs_function || !fs_function) {
+  if (!vs_function || !fs_function || !desc.buffers) {
     return {};
   }
 
@@ -198,13 +258,21 @@ std::unique_ptr<GPURenderPipeline> GPURenderPipelineWeb::Create(
 
   wgpu_desc.fragment = &fragment.state;
 
-  auto pipeline = wgpuDeviceCreateRenderPipeline(device, &wgpu_desc);
-
-  if (!pipeline) {
-    return {};
+  auto pipeline = std::make_unique<GPURenderPipelineWeb>(desc, nullptr);
+  if (!pipeline->IsValid()) return {};
+  for (const auto& group : pipeline->GetBindGroups()) {
+    if (group.group >= limits.maxBindGroups) return {};
   }
-
-  return std::make_unique<GPURenderPipelineWeb>(desc, pipeline);
+  wgpu_desc.layout =
+      MakeDynamicLayout(device, *pipeline, limits, pipeline->layouts_);
+  if (!wgpu_desc.layout && !pipeline->layouts_.empty()) return {};
+  pipeline->pipeline_ = wgpuDeviceCreateRenderPipeline(device, &wgpu_desc);
+  if (wgpu_desc.layout) {
+    pipeline->dynamic_offsets_ = true;
+    wgpuPipelineLayoutRelease(wgpu_desc.layout);
+  }
+  if (!pipeline->pipeline_) return {};
+  return pipeline;
 }
 
 }  // namespace skity

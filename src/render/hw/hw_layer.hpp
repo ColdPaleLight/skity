@@ -160,7 +160,7 @@ class HWLayer : public HWDraw {
    * Generates a draw call that emulates load action for an MSAA target by
    * re-rendering the resolve texture back into the MSAA attachment.
    */
-  EmulatedLoadInfo CreateEmulatedLoadInfo();
+  void EmulateLoad();
 
  private:
   void FlushPendingClip();
@@ -193,6 +193,7 @@ class HWLayer : public HWDraw {
   std::vector<HWDraw*> pending_clip_ = {};
   GPUDevice* gpu_device_ = {};
   Matrix bounds_to_physical_matrix_ = {};
+  std::shared_ptr<GPUTexture> resolve_copy_;
   bool enable_merging_draw_call_ = {};
   ArenaAllocator* arena_allocator_ = nullptr;
   Vec2 scale_ = {1.f, 1.f};

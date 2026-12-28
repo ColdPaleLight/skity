@@ -25,27 +25,30 @@ namespace skity {
 class BenchContextMTL : public BenchContext {
  public:
   BenchContextMTL(std::unique_ptr<skity::GPUContext> gpu_context, id<MTLDevice> device,
-                  id<MTLCommandQueue> queue);
+                  CommandQueueProxy *queue);
 
   std::shared_ptr<BenchTarget> CreateTarget(BenchTarget::Options options) override;
+
+  bool IsHealthy() const override { return !queue_.failed; }
 
   bool WriteToFile(std::shared_ptr<BenchTarget> target, std::string path) override;
 
  private:
   id<MTLDevice> device_;
-  id<MTLCommandQueue> queue_;
+  CommandQueueProxy *queue_;
 };
 
 std::shared_ptr<BenchContext> CreateBenchContextMTL() {
   auto device = MTLCreateSystemDefaultDevice();
   auto queue = [device newCommandQueue];
-  id<MTLCommandQueue> proxy_queue = [[CommandQueueProxy alloc] initWithRealCommandQueue:queue];
+  CommandQueueProxy *proxy_queue = [[CommandQueueProxy alloc] initWithRealCommandQueue:queue];
   auto gpu_context = skity::MTLContextCreate(device, proxy_queue);
-  return std::make_shared<BenchContextMTL>(std::move(gpu_context), device, queue);
+  if (!gpu_context) return {};
+  return std::make_shared<BenchContextMTL>(std::move(gpu_context), device, proxy_queue);
 }
 
 BenchContextMTL::BenchContextMTL(std::unique_ptr<skity::GPUContext> gpu_context,
-                                 id<MTLDevice> device, id<MTLCommandQueue> queue)
+                                 id<MTLDevice> device, CommandQueueProxy *queue)
     : BenchContext(std::move(gpu_context)), device_(device), queue_(queue) {}
 
 std::shared_ptr<BenchTarget> BenchContextMTL::CreateTarget(BenchTarget::Options options) {

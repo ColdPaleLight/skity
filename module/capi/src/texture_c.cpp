@@ -11,6 +11,12 @@
 #include <skity/io/pixmap.hpp>
 #include <vector>
 
+#if defined(SKITY_DAWN)
+#include <skity/c/skity_webgpu.h>
+
+#include <skity/gpu/gpu_context_web.hpp>
+#endif
+
 #if defined(SKITY_OPENGL)
 #include <skity/gpu/gpu_context_gl.hpp>
 #endif
@@ -200,6 +206,21 @@ skity_texture skity_texture_create_from_backend(
                 ? *static_cast<const skity_structure_type*>(info->p_next)
                 : SKITY_STRUCTURE_TYPE_BACKEND_TEXTURE_INFO;
   std::shared_ptr<skity::Texture> tex;
+#if defined(SKITY_DAWN)
+  if (st == SKITY_STRUCTURE_TYPE_BACKEND_TEXTURE_INFO_WEBGPU &&
+      info->backend == SKITY_GPU_BACKEND_TYPE_WEBGPU) {
+    const auto* web =
+        static_cast<const skity_backend_texture_info_webgpu*>(info->p_next);
+    skity::GPUBackendTextureInfoWEB bi{};
+    bi.backend = skity::GPUBackendType::kWebGPU;
+    bi.width = info->width;
+    bi.height = info->height;
+    bi.format = static_cast<skity::TextureFormat>(info->format);
+    bi.alpha_type = static_cast<skity::AlphaType>(info->alpha_type);
+    bi.texture = web->texture;
+    tex = ctx->WrapTexture(&bi, release, userdata);
+  }
+#endif
 #if defined(SKITY_OPENGL)
   if (st == SKITY_STRUCTURE_TYPE_BACKEND_TEXTURE_INFO_GL) {
     const auto* gl =

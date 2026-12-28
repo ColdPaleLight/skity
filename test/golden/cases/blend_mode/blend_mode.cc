@@ -33,6 +33,7 @@ static bool IsFramebufferFetchUnsupported() {
   auto* env = skity::testing::GoldenTestEnv::GetInstance();
   return env != nullptr &&
          (env->GetBackend() == skity::testing::Backend::kVulkan ||
+          env->GetBackend() == skity::testing::Backend::kDawn ||
           env->GetBackend() == skity::testing::Backend::kSoftware);
 }
 
@@ -707,8 +708,7 @@ static void RunBlendModeCompositeTest(
 
 TEST(BlendModeGolden, CompositeFramebufferFetchSampleCount1) {
   if (IsFramebufferFetchUnsupported()) {
-    GTEST_SKIP()
-        << "Framebuffer fetch golden cases are not supported on Vulkan";
+    GTEST_SKIP() << "Framebuffer fetch is not supported on this backend";
   }
   BLEND_MODE_COMPOSITE_TEST("framebuffer_fetch_sample_count_1",
                             FramebufferFetchConfig(1));
@@ -716,8 +716,7 @@ TEST(BlendModeGolden, CompositeFramebufferFetchSampleCount1) {
 
 TEST(BlendModeGolden, CompositeFramebufferFetchSampleCount4) {
   if (IsFramebufferFetchUnsupported()) {
-    GTEST_SKIP()
-        << "Framebuffer fetch golden cases are not supported on Vulkan";
+    GTEST_SKIP() << "Framebuffer fetch is not supported on this backend";
   }
   BLEND_MODE_COMPOSITE_TEST("framebuffer_fetch_sample_count_4",
                             FramebufferFetchConfig(4));
@@ -968,8 +967,7 @@ static void RunBlendModeSaveLayerClipRectTest(
 
 TEST(BlendModeGolden, ClipReplayFramebufferFetchSampleCount1) {
   if (IsFramebufferFetchUnsupported()) {
-    GTEST_SKIP()
-        << "Framebuffer fetch golden cases are not supported on Vulkan";
+    GTEST_SKIP() << "Framebuffer fetch is not supported on this backend";
   }
   RunBlendModeClipReplayTest(
       "blend_mode_clip_replay_framebuffer_fetch_sample_count_1.png",
@@ -978,8 +976,7 @@ TEST(BlendModeGolden, ClipReplayFramebufferFetchSampleCount1) {
 
 TEST(BlendModeGolden, ClipReplayFramebufferFetchSampleCount4) {
   if (IsFramebufferFetchUnsupported()) {
-    GTEST_SKIP()
-        << "Framebuffer fetch golden cases are not supported on Vulkan";
+    GTEST_SKIP() << "Framebuffer fetch is not supported on this backend";
   }
   RunBlendModeClipReplayTest(
       "blend_mode_clip_replay_framebuffer_fetch_sample_count_4.png",
@@ -1006,8 +1003,7 @@ TEST(BlendModeGolden, RestoredClipPathTextureCopySampleCount1) {
 
 TEST(BlendModeGolden, SaveLayerClipReplayFramebufferFetchSampleCount1) {
   if (IsFramebufferFetchUnsupported()) {
-    GTEST_SKIP()
-        << "Framebuffer fetch golden cases are not supported on Vulkan";
+    GTEST_SKIP() << "Framebuffer fetch is not supported on this backend";
   }
   RunBlendModeSaveLayerClipReplayTest(
       "blend_mode_savelayer_clip_replay_framebuffer_fetch_sample_count_1.png",
@@ -1016,8 +1012,7 @@ TEST(BlendModeGolden, SaveLayerClipReplayFramebufferFetchSampleCount1) {
 
 TEST(BlendModeGolden, SaveLayerClipReplayFramebufferFetchSampleCount4) {
   if (IsFramebufferFetchUnsupported()) {
-    GTEST_SKIP()
-        << "Framebuffer fetch golden cases are not supported on Vulkan";
+    GTEST_SKIP() << "Framebuffer fetch is not supported on this backend";
   }
   RunBlendModeSaveLayerClipReplayTest(
       "blend_mode_savelayer_clip_replay_framebuffer_fetch_sample_count_4.png",
@@ -1038,8 +1033,7 @@ TEST(BlendModeGolden, SaveLayerClipReplayTextureCopySampleCount4) {
 
 TEST(BlendModeGolden, ClipRectFramebufferFetchSampleCount1) {
   if (IsFramebufferFetchUnsupported()) {
-    GTEST_SKIP()
-        << "Framebuffer fetch golden cases are not supported on Vulkan";
+    GTEST_SKIP() << "Framebuffer fetch is not supported on this backend";
   }
   RunBlendModeClipRectTest(
       "blend_mode_clip_rect_framebuffer_fetch_sample_count_1.png",
@@ -1048,8 +1042,7 @@ TEST(BlendModeGolden, ClipRectFramebufferFetchSampleCount1) {
 
 TEST(BlendModeGolden, ClipRectFramebufferFetchSampleCount4) {
   if (IsFramebufferFetchUnsupported()) {
-    GTEST_SKIP()
-        << "Framebuffer fetch golden cases are not supported on Vulkan";
+    GTEST_SKIP() << "Framebuffer fetch is not supported on this backend";
   }
   RunBlendModeClipRectTest(
       "blend_mode_clip_rect_framebuffer_fetch_sample_count_4.png",
@@ -1070,8 +1063,7 @@ TEST(BlendModeGolden, ClipRectTextureCopySampleCount4) {
 
 TEST(BlendModeGolden, SaveLayerClipRectFramebufferFetchSampleCount1) {
   if (IsFramebufferFetchUnsupported()) {
-    GTEST_SKIP()
-        << "Framebuffer fetch golden cases are not supported on Vulkan";
+    GTEST_SKIP() << "Framebuffer fetch is not supported on this backend";
   }
   RunBlendModeSaveLayerClipRectTest(
       "blend_mode_savelayer_clip_rect_framebuffer_fetch_sample_count_1.png",
@@ -1080,8 +1072,7 @@ TEST(BlendModeGolden, SaveLayerClipRectFramebufferFetchSampleCount1) {
 
 TEST(BlendModeGolden, SaveLayerClipRectFramebufferFetchSampleCount4) {
   if (IsFramebufferFetchUnsupported()) {
-    GTEST_SKIP()
-        << "Framebuffer fetch golden cases are not supported on Vulkan";
+    GTEST_SKIP() << "Framebuffer fetch is not supported on this backend";
   }
   RunBlendModeSaveLayerClipRectTest(
       "blend_mode_savelayer_clip_rect_framebuffer_fetch_sample_count_4.png",

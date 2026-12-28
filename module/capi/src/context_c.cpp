@@ -11,6 +11,12 @@
 
 #include "handle.hpp"
 
+#if defined(SKITY_DAWN)
+#include <skity/c/skity_webgpu.h>
+
+#include <skity/gpu/gpu_context_web.hpp>
+#endif
+
 #if defined(SKITY_OPENGL)
 #include <skity/gpu/gpu_context_gl.hpp>
 #endif
@@ -57,6 +63,31 @@ skity_result skity_context_create_gl(skity_gl_get_proc get_proc,
   return SKITY_ERROR_NOT_SUPPORTED;
 #endif
 }
+
+#if defined(SKITY_DAWN)
+WGPUProc skity_webgpu_get_proc_address(const char* name) {
+  return name ? wgpuGetProcAddress({name, WGPU_STRLEN}) : nullptr;
+}
+
+skity_result skity_context_create_webgpu(WGPUDevice device, WGPUQueue queue,
+                                         skity_context* out_context) {
+  if (!out_context) {
+    return SKITY_ERROR_INVALID_ARGUMENT;
+  }
+  *out_context = nullptr;
+  if (!device || !queue) {
+    return SKITY_ERROR_INVALID_ARGUMENT;
+  }
+  std::shared_ptr<skity::GPUContext> ctx =
+      skity::WebContextCreate(device, queue);
+  if (!ctx) {
+    return SKITY_ERROR_INITIALIZATION_FAILED;
+  }
+  *out_context = skity::capi::alloc_handle<skity_context_s>(
+      SKITY_OBJECT_TYPE_CONTEXT, SKITY_HANDLE_OWNING, std::move(ctx));
+  return *out_context ? SKITY_SUCCESS : SKITY_ERROR_OUT_OF_HOST_MEMORY;
+}
+#endif
 
 void skity_context_destroy(skity_context context) {
   skity::capi::destroy_handle<skity_context_s>(context,

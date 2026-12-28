@@ -170,7 +170,7 @@ bool IsGPUBackendSupported(GPUBackendType type) {
       return false;
 #endif
     case GPUBackendType::kWebGPU:
-#if defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN__) || defined(SKITY_DAWN)
       return true;
 #else
       return false;

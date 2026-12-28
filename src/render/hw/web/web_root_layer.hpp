@@ -11,17 +11,37 @@
 
 namespace skity {
 
+class GPUContextImpl;
+
 class WebRootLayer : public HWRootLayer {
  public:
   WebRootLayer(uint32_t width, uint32_t height, const Rect& bounds,
-               GPUTextureFormat format, WGPUTexture texture);
+               GPUTextureFormat format, WGPUTexture texture,
+               WGPUTexture output);
 
   ~WebRootLayer() override;
 
+  void LoadPreviousFrame() { EmulateLoad(); }
+
+  bool SupportsTextureCopyDstRead() const override {
+    return (wgpuTextureGetUsage(texture_) & WGPUTextureUsage_CopySrc) != 0;
+  }
+
  protected:
+  std::shared_ptr<GPUTexture> GetResolveColorTexture() const override {
+    return color_attachment_;
+  }
+
+  bool OnCopyToDstTexture(GPUCommandBuffer* cmd,
+                          std::shared_ptr<GPUTexture> dst_texture,
+                          GPURegion region) const override {
+    return CopyRegionToDstTexture(cmd, color_attachment_,
+                                  std::move(dst_texture), region);
+  }
+
   HWDrawState OnPrepare(HWDrawContext* context) override;
 
-  void OnPostDraw(GPURenderPass* render_pass, GPUCommandBuffer* cmd) override {}
+  void OnPostDraw(GPURenderPass* render_pass, GPUCommandBuffer* cmd) override;
 
   std::shared_ptr<GPURenderPass> OnBeginRenderPass(GPUCommandBuffer* cmd,
                                                    bool force_load) override;
@@ -35,6 +55,8 @@ class WebRootLayer : public HWRootLayer {
 
  private:
   WGPUTexture texture_ = nullptr;
+  WGPUTexture output_ = nullptr;
+  GPUContextImpl* context_ = nullptr;
 
   std::shared_ptr<GPUTexture> color_attachment_ = {};
 

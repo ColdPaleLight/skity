@@ -3,24 +3,114 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <skity/c/skity_presenter.h>
+#ifdef SKITY_VULKAN
 #include <skity/c/skity_presenter_vk.h>
 
-#include <skity/gpu/gpu_context.hpp>
 #include <skity/gpu/gpu_context_vk.hpp>
+#endif
+#ifdef SKITY_DAWN
+#include <skity/c/skity_webgpu.h>
+
+#include <skity/gpu/gpu_context_web.hpp>
+#endif
+
+#include <skity/gpu/gpu_context.hpp>
 #include <skity/gpu/gpu_presenter.hpp>
 #include <skity/gpu/gpu_surface.hpp>
 #include <utility>
 
 #include "handle.hpp"
 
+namespace skity::capi {
+
+struct Presenter {
+  std::shared_ptr<GPUContext> context;
+  uint32_t width = 0;
+  uint32_t height = 0;
+#ifdef SKITY_VULKAN
+  std::unique_ptr<GPUNativeWindowVK> vk;
+#endif
+#ifdef SKITY_DAWN
+  std::unique_ptr<WGPUSurfaceImpl, decltype(&wgpuSurfaceRelease)> surface{
+      nullptr, wgpuSurfaceRelease};
+  std::unique_ptr<GPUPresenter> web;
+#endif
+
+  GPUPresenter* GetPresenter() const {
+#ifdef SKITY_VULKAN
+    if (vk) return vk->GetPresenter();
+#endif
+#ifdef SKITY_DAWN
+    return web.get();
+#else
+    return nullptr;
+#endif
+  }
+
+  bool Resize(uint32_t w, uint32_t h) {
+#ifdef SKITY_VULKAN
+    if (vk) {
+      if (!vk->Resize(w, h)) return false;
+      width = vk->GetWidth();
+      height = vk->GetHeight();
+      return true;
+    }
+#endif
+#ifdef SKITY_DAWN
+    GPUPresenterDescriptorWEB desc{};
+    desc.backend = GPUBackendType::kWebGPU;
+    desc.surface = surface.get();
+    desc.width = w;
+    desc.height = h;
+    auto replacement = context->CreatePresenter(&desc);
+    if (!replacement) return false;
+    web = std::move(replacement);
+    width = w;
+    height = h;
+    return true;
+#else
+    return false;
+#endif
+  }
+};
+
+}  // namespace skity::capi
+
 namespace {
 
-skity::GPUNativeWindowVK* NativeWindowOf(skity_presenter handle) {
-  auto window =
-      skity::capi::get_impl<skity_presenter_s, skity::GPUNativeWindowVK>(
-          handle, SKITY_OBJECT_TYPE_PRESENTER);
-  return window.get();
+skity::capi::Presenter* NativeWindowOf(skity_presenter handle) {
+  auto* window = skity::capi::resolve<skity_presenter_s>(
+      handle, SKITY_OBJECT_TYPE_PRESENTER);
+  return window ? window->impl.get() : nullptr;
 }
+
+#ifdef SKITY_VULKAN
+std::unique_ptr<skity::GPUNativeWindowVK> CreateVulkanWindow(
+    skity::GPUContext* context, const skity_presenter_create_info* info) {
+  const auto* ext =
+      static_cast<const skity_presenter_create_info_vk*>(info->p_next);
+  skity::GPUNativeWindowInfoVK descriptor{};
+  descriptor.native_window.type =
+      static_cast<skity::VKNativeWindowType>(ext->native_window.type);
+  descriptor.native_window.handle = ext->native_window.handle;
+  descriptor.native_window.secondary_handle =
+      ext->native_window.secondary_handle;
+  descriptor.native_window.window_id = ext->native_window.window_id;
+  descriptor.width = info->width;
+  descriptor.height = info->height;
+  descriptor.present_queue = ext->present_queue;
+  descriptor.present_queue_family_index = ext->present_queue_family_index;
+  descriptor.min_image_count = ext->min_image_count;
+  descriptor.format = ext->format;
+  descriptor.color_space = ext->color_space;
+  descriptor.present_mode = ext->present_mode;
+  descriptor.composite_alpha = ext->composite_alpha;
+  descriptor.pre_transform = ext->pre_transform;
+  descriptor.clipped = ext->clipped != 0;
+
+  return skity::CreateGPUNativeWindowVK(context, &descriptor);
+}
+#endif
 
 }  // namespace
 
@@ -42,42 +132,43 @@ skity_result skity_presenter_create(skity_context context,
     return SKITY_ERROR_INVALID_HANDLE;
   }
 
-  // The p_next extension selects the backend; Vulkan is the only
-  // implementation today.
-  const auto* ext =
-      static_cast<const skity_presenter_create_info_vk*>(info->p_next);
-  if (ext == nullptr ||
-      ext->s_type != SKITY_STRUCTURE_TYPE_PRESENTER_CREATE_INFO_VK) {
-    return SKITY_ERROR_NOT_SUPPORTED;
+  if (!info->p_next) return SKITY_ERROR_NOT_SUPPORTED;
+  auto impl = std::make_shared<skity::capi::Presenter>();
+  impl->context = std::move(context_impl);
+  switch (*static_cast<const skity_structure_type*>(info->p_next)) {
+#ifdef SKITY_VULKAN
+    case SKITY_STRUCTURE_TYPE_PRESENTER_CREATE_INFO_VK:
+      if (impl->context->GetBackendType() != skity::GPUBackendType::kVulkan) {
+        return SKITY_ERROR_NOT_SUPPORTED;
+      }
+      impl->vk = CreateVulkanWindow(impl->context.get(), info);
+      if (!impl->vk) return SKITY_ERROR_INITIALIZATION_FAILED;
+      impl->width = impl->vk->GetWidth();
+      impl->height = impl->vk->GetHeight();
+      break;
+#endif
+#ifdef SKITY_DAWN
+    case SKITY_STRUCTURE_TYPE_PRESENTER_CREATE_INFO_WEBGPU: {
+      if (impl->context->GetBackendType() != skity::GPUBackendType::kWebGPU) {
+        return SKITY_ERROR_NOT_SUPPORTED;
+      }
+      const auto* ext =
+          static_cast<const skity_presenter_create_info_webgpu*>(info->p_next);
+      if (!ext->surface) return SKITY_ERROR_INVALID_ARGUMENT;
+      wgpuSurfaceAddRef(ext->surface);
+      impl->surface.reset(ext->surface);
+      if (!impl->Resize(info->width, info->height)) {
+        return SKITY_ERROR_INITIALIZATION_FAILED;
+      }
+      break;
+    }
+#endif
+    default:
+      return SKITY_ERROR_NOT_SUPPORTED;
   }
-
-  skity::GPUNativeWindowInfoVK descriptor{};
-  descriptor.native_window.type =
-      static_cast<skity::VKNativeWindowType>(ext->native_window.type);
-  descriptor.native_window.handle = ext->native_window.handle;
-  descriptor.native_window.secondary_handle =
-      ext->native_window.secondary_handle;
-  descriptor.native_window.window_id = ext->native_window.window_id;
-  descriptor.width = info->width;
-  descriptor.height = info->height;
-  descriptor.present_queue = ext->present_queue;
-  descriptor.present_queue_family_index = ext->present_queue_family_index;
-  descriptor.min_image_count = ext->min_image_count;
-  descriptor.format = ext->format;
-  descriptor.color_space = ext->color_space;
-  descriptor.present_mode = ext->present_mode;
-  descriptor.composite_alpha = ext->composite_alpha;
-  descriptor.pre_transform = ext->pre_transform;
-  descriptor.clipped = ext->clipped != 0;
-
-  auto window = skity::CreateGPUNativeWindowVK(context_impl.get(), &descriptor);
-  if (window == nullptr) {
-    return SKITY_ERROR_INITIALIZATION_FAILED;
-  }
-  std::shared_ptr<skity::GPUNativeWindowVK> impl(window.release());
   *out_presenter = skity::capi::alloc_handle<skity_presenter_s>(
       SKITY_OBJECT_TYPE_PRESENTER, SKITY_HANDLE_OWNING, std::move(impl));
-  return SKITY_SUCCESS;
+  return *out_presenter ? SKITY_SUCCESS : SKITY_ERROR_OUT_OF_HOST_MEMORY;
 }
 
 void skity_presenter_destroy(skity_presenter window) {
@@ -87,12 +178,12 @@ void skity_presenter_destroy(skity_presenter window) {
 
 uint32_t skity_presenter_get_width(skity_presenter window) {
   auto* native_window = NativeWindowOf(window);
-  return native_window != nullptr ? native_window->GetWidth() : 0u;
+  return native_window != nullptr ? native_window->width : 0u;
 }
 
 uint32_t skity_presenter_get_height(skity_presenter window) {
   auto* native_window = NativeWindowOf(window);
-  return native_window != nullptr ? native_window->GetHeight() : 0u;
+  return native_window != nullptr ? native_window->height : 0u;
 }
 
 skity_result skity_presenter_resize(skity_presenter window, uint32_t width,
@@ -113,6 +204,7 @@ skity_result skity_presenter_acquire_next_surface(skity_presenter presenter,
   if (out_surface == nullptr) {
     return SKITY_ERROR_INVALID_ARGUMENT;
   }
+  *out_surface = nullptr;
   auto* native_window = NativeWindowOf(presenter);
   if (native_window == nullptr) {
     return SKITY_ERROR_INVALID_HANDLE;
@@ -143,6 +235,12 @@ skity_result skity_presenter_acquire_next_surface(skity_presenter presenter,
   }
   handle->header.type = SKITY_OBJECT_TYPE_SURFACE;
   handle->header.flags = SKITY_HANDLE_OWNING;
+#ifdef SKITY_DAWN
+  if (result.surface->GetBackendType() == skity::GPUBackendType::kWebGPU) {
+    handle->webgpu_width = native_window->width;
+    handle->webgpu_height = native_window->height;
+  }
+#endif
   handle->owned_surface = std::move(result.surface);
   handle->impl = std::shared_ptr<skity::GPUSurface>(handle->owned_surface.get(),
                                                     [](skity::GPUSurface*) {});

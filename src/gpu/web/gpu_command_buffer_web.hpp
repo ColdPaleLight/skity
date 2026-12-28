@@ -11,7 +11,9 @@
 
 namespace skity {
 
-class GPUCommandBufferWEB : public GPUCommandBuffer {
+class GPUCommandBufferWEB
+    : public GPUCommandBuffer,
+      public std::enable_shared_from_this<GPUCommandBufferWEB> {
  public:
   GPUCommandBufferWEB(WGPUDevice device, WGPUQueue queue,
                       WGPUCommandEncoder encoder);
@@ -24,16 +26,17 @@ class GPUCommandBufferWEB : public GPUCommandBuffer {
 
   bool Submit(const GPUSubmitInfo* submit_info = nullptr) override;
 
-  void RecordStageBuffer(WGPUBuffer buffer);
-  void RecordBindGroup(WGPUBindGroup bind_group);
+  // All passes share the encoder. If a pass cannot be encoded, discard the
+  // whole frame rather than committing a partial image.
+  void Abort() { recording_ = false; }
+  bool IsRecording() const { return recording_; }
+  WGPUCommandEncoder GetEncoder() const { return encoder_; }
 
  private:
   WGPUDevice device_;
   WGPUQueue queue_;
   WGPUCommandEncoder encoder_;
-
-  std::vector<WGPUBuffer> stage_buffers_;
-  std::vector<WGPUBindGroup> bind_groups_;
+  bool recording_ = true;
 };
 
 }  // namespace skity

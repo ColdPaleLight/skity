@@ -107,8 +107,8 @@ struct GPUSurfaceAcquireResult {
  *          GPU and presenting it on the screen.
  *          The presenter is responsible for managing the surface lifecycle.
  *
- * @note This API is experimental. Might change in the future. Currently only
- *       Vulkan backend supports this.
+ * @note This API is experimental. Might change in the future. Supported by
+ *       the Vulkan and native Dawn backends.
  *
  * @note The presenter is immutable. If the window size changes, the presenter
  *       must be recreated.

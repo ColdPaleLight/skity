@@ -25,6 +25,10 @@ if (${SKITY_UNIFIED_LIB})
         ${CMAKE_SOURCE_DIR}
         ${CMAKE_SOURCE_DIR}/module/capi/include)
 
+    if(SKITY_DAWN_BACKEND)
+        target_sources(skity_wrapper_unit_test PRIVATE capi/webgpu_c_test.cc)
+    endif()
+
     if (${SKITY_VK_BACKEND})
         target_sources(skity_wrapper_unit_test PRIVATE
             capi/vulkan_c_test.cc
@@ -86,6 +90,7 @@ add_executable(skity_unit_test
     geometry/scalar_test.cc
     geometry/vector_test.cc
     gpu/fake_gpu_context.cc
+    gpu/webgpu_test.cc
     graphic/bitmap_sampler_test.cc
     graphic/color_space_decode_review_test.cc
     graphic/bitmap_test.cc
@@ -281,8 +286,20 @@ if (${SKITY_CODEC_MODULE})
     target_link_libraries(skity_unit_test PUBLIC skity::codec)
 endif()
 
-# C API wrapper tests (CPU-only; replay targets are recording canvases).
+if(SKITY_DAWN_BACKEND AND APPLE)
+    target_link_libraries(skity_unit_test PRIVATE objc)
+endif()
+
+if(SKITY_DAWN_BACKEND AND TARGET skity_example_common)
+    target_sources(skity_unit_test PRIVATE gpu/dawn_window_test.cc)
+    target_link_libraries(skity_unit_test PRIVATE skity::example_common)
+endif()
+
+# C API wrapper tests.
 if (${SKITY_CAPI_MODULE})
+    if(SKITY_DAWN_BACKEND)
+        target_sources(skity_unit_test PRIVATE capi/webgpu_c_test.cc)
+    endif()
     target_sources(skity_unit_test PRIVATE
         capi/bridge_c_test.cc
         capi/bitmap_c_test.cc

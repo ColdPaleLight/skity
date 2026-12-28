@@ -11,6 +11,8 @@ namespace skity {
 
 struct GPUCaps {
   bool supports_framebuffer_fetch = false;
+  // WebGPU forbids sampling a resolve target in the same render pass.
+  bool requires_msaa_resolve_copy = false;
   bool supports_host_visible_buffer = false;
   bool supports_native_advanced_blend = false;
   // true => advanced blend is coherent, no per-draw barrier required.

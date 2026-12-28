@@ -73,6 +73,9 @@ int StartExampleApp(int argc, const char** argv, WindowClient& client,
     std::cerr << "Available backends:" << std::endl;
     std::cerr << "  software" << std::endl;
     std::cerr << "  gl" << std::endl;
+#ifdef SKITY_DAWN
+    std::cerr << "  dawn, dawn-auto" << std::endl;
+#endif
     std::cerr << "  metal" << std::endl;
     std::cerr << "  vulkan" << std::endl;
     std::cerr << "  directx" << std::endl;
@@ -101,6 +104,11 @@ int StartExampleApp(int argc, const char** argv, WindowClient& client,
     window_backend = Window::Backend::kOpenGL;
 
     title += " [ GL ] ";
+#ifdef SKITY_DAWN
+  } else if (backend == "dawn" || backend == "dawn-auto") {
+    window_backend = Window::Backend::kDawn;
+    title += " [ Dawn ] ";
+#endif
   } else if (backend == "metal") {
     window_backend = Window::Backend::kMetal;
 
@@ -130,13 +138,30 @@ int StartExampleApp(int argc, const char** argv, WindowClient& client,
   auto window =
       Window::CreateWindow(window_backend, width, height, title, aa_mode);
 
-  if (window == nullptr) {
-    return -1;
+  if (window && window->Show(client)) {
+    return 0;
   }
-
-  window->Show(client);
-
-  return 0;
+#ifdef SKITY_DAWN
+  if (backend == "dawn-auto") {
+    window.reset();
+#if defined(SKITY_EXAMPLE_MTL_BACKEND)
+    auto fallback = Window::Backend::kMetal;
+#elif defined(SKITY_EXAMPLE_GL_BACKEND)
+    auto fallback = Window::Backend::kOpenGL;
+#elif defined(SKITY_EXAMPLE_VK_BACKEND)
+    auto fallback = Window::Backend::kVulkan;
+#else
+    auto fallback = Window::Backend::kSoftware;
+#endif
+    std::cerr << "Dawn unavailable, switching backend." << std::endl;
+    window = Window::CreateWindow(fallback, width, height,
+                                  title + " [fallback]", aa_mode);
+    if (window && window->Show(client)) {
+      return 0;
+    }
+  }
+#endif
+  return -1;
 }
 
 }  // namespace example

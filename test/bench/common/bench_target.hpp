@@ -5,8 +5,7 @@
 #ifndef TEST_BENCH_COMMON_BENCH_TARGET_HPP
 #define TEST_BENCH_COMMON_BENCH_TARGET_HPP
 
-#include <_types/_uint8_t.h>
-
+#include <cstdint>
 #include <skity/gpu/gpu_backend_type.hpp>
 #include <skity/gpu/gpu_context.hpp>
 #include <skity/skity.hpp>
@@ -40,6 +39,10 @@ class BenchTarget {
   Canvas* LockCanvas();
 
   void Flush();
+
+  std::shared_ptr<Pixmap> ReadPixels() const {
+    return surface_->ReadPixels(Rect::MakeWH(width_, height_));
+  }
 
   int32_t GetWidth() const { return width_; }
   int32_t GetHeight() const { return height_; }

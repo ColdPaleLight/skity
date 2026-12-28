@@ -1065,11 +1065,12 @@ void HWCanvas::OnFlush() {
 
     auto cmd = surface_->GetGPUContext()->GetGPUDevice()->CreateCommandBuffer();
 
-    if (coverage_aa_renderer_) {
+    if (cmd && coverage_aa_renderer_) {
       coverage_aa_renderer_->PrepareFrame(&draw_context, cmd.get());
     }
 
-    auto state = root_layer_->Prepare(&draw_context);
+    auto state = cmd ? root_layer_->Prepare(&draw_context)
+                     : HWDrawState::kDrawStateError;
 
     if (cmd == nullptr) {
       // Command-buffer creation fails once the GPU context is unusable (e.g.
@@ -1094,7 +1095,10 @@ void HWCanvas::OnFlush() {
 
       root_layer_->Draw(nullptr, cmd.get());
 
-      cmd->Submit(surface_->GetSubmitInfo());
+      if (!cmd->Submit(surface_->GetSubmitInfo())) {
+        surface_->GetGPUContext()->TriggerErrorCallback(
+            GPUError::kGPUError, "GPU command buffer submission failed");
+      }
     }
   }
 

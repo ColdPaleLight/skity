@@ -88,6 +88,8 @@ There are several options you can use to configure the build:
     * `SKITY_HW_RENDERER` - Option for GPU raster. Default is ON. Pass `-DSKITY_HW_RENDERER=OFF` in command line to disable it. (It is recommended not to turn this option off)
     * `SKITY_SW_RENDERER` - Option for CPU raster. Default is ON. Pass `-DSKITY_SW_RENDERER=OFF` in command line to disable it if does not needs the CPU raster pipeline.
     * `SKITY_GL_BACKEND` - Option for OpenGL backend. Default is ON. Pass `-DSKITY_GL_BACKEND=OFF` in command line to disable it. (OpenGL/GLES is almost supported by all platforms, so it is recommended not to turn this option off.)
+    * `SKITY_DAWN_BACKEND` - Enable native WebGPU through Dawn. Default is OFF. Requires `SKITY_HW_RENDERER=ON`. Emscripten keeps its own `emdawnwebgpu` port with this option off.
+    * `SKITY_DAWN_FETCH` - Fetch a pinned, checksum-verified Dawn SDK when native Dawn is enabled. Default is OFF.
     * `SKITY_MTL_BACKEND` - Option for Metal backend. Not available on Windows and Linux but open by default on Apple platform.
     * `SKITY_VK_BACKEND` - Option for Vulkan backend (experimental). Default is OFF. Pass `-DSKITY_VK_BACKEND=ON` in command line to enable it. Requires Vulkan at least version 1.1. Skity will attempt to create the highest available Vulkan version and leverage extensions such as dynamic rendering when supported.
     * `WGX_SPIRV_BACKEND` - Option for WGX SPIR-V generation. Defaults to the value of `SKITY_VK_BACKEND`, but can be enabled independently without a Vulkan runtime by passing `-DWGX_SPIRV_BACKEND=ON`.
@@ -119,6 +121,52 @@ paths, transitive link libraries and build dependencies. It can use the shared
 compiler, flags and dependency archives. Use separate build directories when
 switching between providers.
 
+### Native WebGPU with Dawn
+
+Native builds opt in with `SKITY_DAWN_BACKEND=ON`. Sync both the `dev` and
+`module` dependencies for the examples. The following macOS build uses the
+pinned [Dawn release](https://github.com/google/dawn/releases/tag/v20261223.164059).
+
+```bash
+cmake -B build-dawn -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+  -DSKITY_DAWN_BACKEND=ON -DSKITY_DAWN_FETCH=ON -DSKITY_EXAMPLE=ON \
+  -DSKITY_TEST=ON -DSKITY_GOLDEN_GUI=OFF -DWGX_SPIRV_BACKEND=ON
+python3 tools/test-runner.py --suite=unit --backend=dawn --build-dir=build-dawn --no-configure
+./build-dawn/example/case/basic_example dawn
+```
+
+For an externally managed SDK, leave `SKITY_DAWN_FETCH` off and supply
+`dawn::webgpu_dawn` or set `Dawn_DIR` to the directory containing
+`DawnConfig.cmake`. Use the same headers, library revision and runtime for all
+WebGPU handles in the process. The pinned macOS, Linux and Android builds
+install a shared `libskity_dawn` next to Skity. Package both libraries. The
+pinned unified iOS build embeds Dawn in Skity. Its C consumers use
+`SKITY_WEBGPU_PROC(CreateInstance)` and the other typed procedure lookups in
+`<skity/c/skity_webgpu.h>`. See [the standalone C consumer](../test/dawn_sdk/consumer.c).
+
+The `skity::skity` target exposes `SKITY_DAWN=1`. For the legacy C++ API,
+include `<skity/gpu/gpu_context_web.hpp>` and call
+`skity::WebContextCreate(device, queue)` with the device's default queue.
+Use `GPUBackendType::kWebGPU` for each descriptor.
+
+- Supply a single-sample 2D `RGBA8Unorm` or `BGRA8Unorm` render attachment
+  in `GPUSurfaceDescriptorWEB`. Set `sample_count` to 1 or 4. Skity resolves
+  MSAA into the supplied texture. Add `CopySrc` for pixel reads and
+  `TextureBinding` for sampling. Render-only targets use an intermediate
+  texture for blending.
+- To present through Skity, pass a compatible native `WGPUSurface` and physical
+  dimensions via `GPUPresenterDescriptorWEB`. Acquire, draw, flush the canvas
+  and surface, then present the one-shot surface. Recreate the presenter on
+  resize and the entire context on device loss. Keep the native layer or
+  window alive until the presenter is released.
+- The host owns the instance and processes events. Keep the render context on
+  one thread. Release surfaces, presenters and textures before the context.
+  `WebReadPixelsAsync` can complete after context destruction. Keep callback
+  data alive until completion, including cancellation.
+
+The [Dawn implementation and validation plan](DAWN_PRODUCTION.md) includes
+mobile toolchains, hardware tests, benchmarks and the runtime fallback policy.
+
 ## Run Examples
 
 Make sure sync the dev dependencies and open `SKITY_EXAMPLE` option during cmake config stage.
@@ -134,6 +182,8 @@ You can run the example code like this:
 
 The available backend name for `<backend>` is:
 * `gl` - OpenGL backend
+* `dawn` - Native WebGPU backend when built with `SKITY_DAWN_BACKEND=ON`
+* `dawn-auto` - Try Dawn and fall back to the first compiled alternative in Metal, GL, Vulkan, software order
 * `vulkan` - Vulkan backend (experimental)
 * `metal` - Metal backend
 * `software` - Software renderer backend

@@ -912,7 +912,7 @@ void AstPrinter::WriteType(const ast::Type& type) {
     array.size->Accept(this);
     ss_ << ">";
 
-  } else if (name == "atan") {
+  } else if (name == "atan" || name == "atan2") {
     ss_ << "precise::atan2";
   } else {
     ss_ << GetOutputName(FindSymbol(type.expr), name);

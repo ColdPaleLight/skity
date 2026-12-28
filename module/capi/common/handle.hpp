@@ -22,7 +22,9 @@ class FontManager;
 class FontStyleSet;
 class GPUContext;
 class GPURenderTarget;
-class GPUNativeWindowVK;
+namespace capi {
+struct Presenter;
+}
 class GPUSemaphore;
 class GPUSurface;
 class Image;
@@ -130,6 +132,11 @@ struct skity_handle_base {
 struct skity_context_s : skity_handle_base<skity::GPUContext> {};
 struct skity_surface_s : skity_handle_base<skity::GPUSurface> {
   std::unique_ptr<skity::GPUSurface> owned_surface;
+#ifdef SKITY_DAWN
+  // The physical WebGPU extent can include a partial logical pixel.
+  uint32_t webgpu_width = 0;
+  uint32_t webgpu_height = 0;
+#endif
 };
 struct skity_canvas_s : skity_handle_base<skity::Canvas> {};
 struct skity_paint_s : skity_handle_base<skity::Paint> {};
@@ -171,7 +178,7 @@ struct skity_multi_frame_decoder_s
 struct skity_picture_s : skity_handle_base<skity::Picture> {};
 struct skity_read_stream_s : skity_handle_base<skity::ReadStream> {};
 struct skity_write_stream_s : skity_handle_base<skity::WriteStream> {};
-struct skity_presenter_s : skity_handle_base<skity::GPUNativeWindowVK> {};
+struct skity_presenter_s : skity_handle_base<skity::capi::Presenter> {};
 
 namespace skity {
 namespace capi {

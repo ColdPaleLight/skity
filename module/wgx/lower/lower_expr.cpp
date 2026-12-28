@@ -1676,7 +1676,10 @@ ir::ExprResult Lowerer::LowerBuiltinCallExpression(
                 candidate_type == type_table_->GetF32Type());
       };
 
-  if (symbol->original_name == "atan") {
+  if (symbol->original_name == "atan" || symbol->original_name == "atan2") {
+    if (symbol->original_name == "atan2" && call->args.size() != 2u) {
+      return ir::ExprResult();
+    }
     if (call->args.size() != 1u && call->args.size() != 2u) {
       return ir::ExprResult();
     }

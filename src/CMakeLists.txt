@@ -641,7 +641,7 @@ if(${SKITY_SW_RENDERER})
   )
 endif()
 
-if(EMSCRIPTEN)
+if(EMSCRIPTEN OR SKITY_DAWN_BACKEND)
   target_sources(skity PRIVATE
     # webgpu backend
     ${CMAKE_CURRENT_LIST_DIR}/gpu/web/format_web.hpp
@@ -667,11 +667,21 @@ if(EMSCRIPTEN)
     ${CMAKE_CURRENT_LIST_DIR}/gpu/web/gpu_shader_module_web.hpp
     ${CMAKE_CURRENT_LIST_DIR}/gpu/web/gpu_surface_web.cc
     ${CMAKE_CURRENT_LIST_DIR}/gpu/web/gpu_surface_web.hpp
+    ${CMAKE_CURRENT_LIST_DIR}/gpu/web/gpu_texture_blit_web.cc
     ${CMAKE_CURRENT_LIST_DIR}/gpu/web/gpu_texture_web.cc
     ${CMAKE_CURRENT_LIST_DIR}/gpu/web/gpu_texture_web.hpp
     ${CMAKE_CURRENT_LIST_DIR}/render/hw/web/web_root_layer.cc
     ${CMAKE_CURRENT_LIST_DIR}/render/hw/web/web_root_layer.hpp
   )
+endif()
 
+if(SKITY_DAWN_BACKEND)
+  target_sources(skity PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/gpu/web/gpu_presenter_dawn.cc
+    ${CMAKE_CURRENT_LIST_DIR}/gpu/web/gpu_queue_dawn.cc
+    ${CMAKE_CURRENT_LIST_DIR}/gpu/web/gpu_queue_dawn.hpp
+    ${CMAKE_CURRENT_LIST_DIR}/gpu/web/gpu_readback_dawn.cc
+  )
+elseif(EMSCRIPTEN)
   target_compile_options(skity PUBLIC "--use-port=emdawnwebgpu")
 endif()

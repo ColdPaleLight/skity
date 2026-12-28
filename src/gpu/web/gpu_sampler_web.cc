@@ -22,7 +22,8 @@ WGPUSamplerDescriptor ConvertToWGPUSamplerDescriptor(
   wgpu_desc.mipmapFilter = ToWGPUMipmapFilterMode(desc.mipmap_filter);
 
   wgpu_desc.lodMinClamp = 0.0f;
-  wgpu_desc.lodMaxClamp = 2.0f;
+  wgpu_desc.lodMaxClamp =
+      desc.mipmap_filter == GPUMipmapMode::kNone ? 0.f : 32.f;
   wgpu_desc.compare = WGPUCompareFunction_Undefined;
   wgpu_desc.maxAnisotropy = 1.0f;
 

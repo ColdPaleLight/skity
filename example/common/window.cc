@@ -4,8 +4,13 @@
 
 #include "common/window.hpp"
 
+#include <cstdlib>
 #include <iostream>
 #include <skity/skity.hpp>
+
+#ifdef SKITY_DAWN
+#include "common/dawn/window_dawn.hpp"
+#endif
 
 #ifdef SKITY_EXAMPLE_GL_BACKEND
 #include "common/gl/window_gl.hpp"
@@ -39,6 +44,11 @@ std::unique_ptr<Window> Window::CreateWindow(Backend backend, uint32_t width,
         std::make_unique<WindowGL>(width, height, std::move(title), aa_mode);
 #else
     std::cerr << "OpenGL backend is not supported." << std::endl;
+#endif
+#ifdef SKITY_DAWN
+  } else if (backend == Backend::kDawn) {
+    window =
+        std::make_unique<WindowDawn>(width, height, std::move(title), aa_mode);
 #endif
   } else if (backend == Backend::kMetal) {
 #ifdef SKITY_EXAMPLE_MTL_BACKEND
@@ -88,6 +98,11 @@ bool Window::Init() {
     return false;
   }
 
+#ifdef SKITY_DAWN
+  if (std::getenv("SKITY_EXAMPLE_HIDDEN")) {
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+  }
+#endif
   native_window_ = CreateWindowHandler();
 
   if (native_window_ == nullptr) {
@@ -95,7 +110,24 @@ bool Window::Init() {
     return false;
   }
 
+  if (!InitGPUContext()) {
+    glfwDestroyWindow(native_window_);
+    native_window_ = nullptr;
+    glfwTerminate();
+    return false;
+  }
+  return true;
+}
+
+bool Window::InitGPUContext() {
   gpu_context_ = CreateGPUContext();
+
+#ifdef SKITY_DAWN
+  if (GetBackend() == Backend::kDawn && !gpu_context_) {
+    std::cerr << "Failed to create Dawn context." << std::endl;
+    return false;
+  }
+#endif
 
   if (gpu_context_ != nullptr && GetAAMode() == AAMode::kContour) {
     gpu_context_->SetEnableContourAA(true);
@@ -107,7 +139,27 @@ bool Window::Init() {
   return true;
 }
 
-void Window::Show(WindowClient& client) {
+bool Window::RestartGPUContext(WindowClient& client) {
+  client.OnTerminate();
+  client.window_ = nullptr;
+  OnTerminate();
+  if (!InitGPUContext()) {
+    return false;
+  }
+  client.window_ = this;
+  client.OnStart(gpu_context_.get());
+  return true;
+}
+
+bool Window::DrawFrame(WindowClient& client) {
+  auto* canvas = AquireCanvas();
+  if (!canvas) return false;
+  client.OnDraw(gpu_context_.get(), canvas);
+  OnPresent();
+  return true;
+}
+
+bool Window::Show(WindowClient& client) {
   skity::FontManager::RefDefault()->SetDefaultTypeface(
       skity::Typeface::MakeFromFile(EXAMPLE_DEFAULT_FONT));
 
@@ -117,28 +169,26 @@ void Window::Show(WindowClient& client) {
 
   client.OnStart(gpu_context_.get());
 
+  bool success = true;
   while (!glfwWindowShouldClose(native_window_)) {
     AutoReleasePool pool;
-    auto canvas = AquireCanvas();
-
-    if (canvas == nullptr) {
+    if (!DrawFrame(client)) {
+      success = glfwWindowShouldClose(native_window_);
       break;
     }
-
-    client.OnDraw(gpu_context_.get(), canvas);
-
-    OnPresent();
 
     glfwPollEvents();
   }
 
-  client.OnTerminate();
-
-  client.window_ = nullptr;
+  if (client.window_) {
+    client.OnTerminate();
+    client.window_ = nullptr;
+  }
 
   OnTerminate();
 
   glfwTerminate();
+  return success;
 }
 
 void Window::GetCursorPos(double& x, double& y) const {

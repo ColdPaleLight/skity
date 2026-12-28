@@ -228,12 +228,13 @@ class WGXMatrixFilter : public WGXFilterFragment {
                      " = uMatrixFilterInfo_" + suffix_ + ";\n";
     }
     wgsl_source += R"(
+            var unpremul: vec4<f32> = input_color;
             if input_color.a > 0.0 {
                var temp: vec3<f32> = input_color.rgb / input_color.a;
-               input_color = vec4<f32>(temp, input_color.a);
+               unpremul = vec4<f32>(temp, input_color.a);
             }
 
-            var color: vec4<f32> = uMatrixFilterInfo.matrix_mul * input_color + uMatrixFilterInfo.matrix_add;
+            var color: vec4<f32> = uMatrixFilterInfo.matrix_mul * unpremul + uMatrixFilterInfo.matrix_add;
 
             return vec4<f32>(color.rgb * color.a, color.a);
         }
@@ -411,12 +412,13 @@ class WGXComposeFilter : public WGXFilterFragment {
 
     wgsl_source += "{\n";
 
+    wgsl_source += "var filtered: vec4<f32> = input_color;\n";
     for (size_t i = 0; i < filters_.size(); i++) {
-      wgsl_source += "input_color = filter_color_" + std::to_string(i) +
-                     "(input_color);\n";
+      wgsl_source +=
+          "filtered = filter_color_" + std::to_string(i) + "(filtered);\n";
     }
 
-    wgsl_source += "return input_color;\n";
+    wgsl_source += "return filtered;\n";
     wgsl_source += "}\n";
 
     return wgsl_source;

@@ -15,9 +15,8 @@ class GPUCommandBufferWEB;
 
 class GPURenderPassWEB : public GPURenderPass {
  public:
-  GPURenderPassWEB(const GPURenderPassDescriptor& desc,
-                   GPUCommandBufferWEB* command_buffer, WGPUDevice device,
-                   WGPUCommandEncoder encoder);
+  GPURenderPassWEB(const GPURenderPassDescriptor& desc, WGPUDevice device,
+                   std::shared_ptr<GPUCommandBufferWEB> command);
   ~GPURenderPassWEB() override;
 
   void EncodeCommands(
@@ -27,13 +26,8 @@ class GPURenderPassWEB : public GPURenderPass {
  private:
   WGPURenderPassEncoder BeginRenderPass();
 
-  void SetupBindGroup(WGPURenderPassEncoder render_pass,
-                      const Command* command);
-
- private:
-  GPUCommandBufferWEB* command_buffer_;
   WGPUDevice device_;
-  WGPUCommandEncoder encoder_;
+  std::shared_ptr<GPUCommandBufferWEB> command_;
 };
 
 }  // namespace skity

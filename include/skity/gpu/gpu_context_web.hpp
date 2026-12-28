@@ -7,6 +7,7 @@
 
 #include <webgpu/webgpu.h>
 
+#include <functional>
 #include <skity/gpu/gpu_context.hpp>
 
 namespace skity {
@@ -44,6 +45,30 @@ struct GPUBackendTextureInfoWEB : public GPUBackendTextureInfo {
  */
 std::unique_ptr<GPUContext> SKITY_API WebContextCreate(WGPUDevice device,
                                                        WGPUQueue queue);
+
+#ifdef SKITY_DAWN
+/**
+ * The presenter retains and exclusively configures this native surface.
+ * The host owns the underlying window or layer. Use physical pixel dimensions,
+ * flush the acquired surface before Present, and release the presenter before
+ * destroying the window or GPU context.
+ */
+struct GPUPresenterDescriptorWEB : public GPUPresenterDescriptor {
+  WGPUSurface surface = nullptr;
+};
+
+/**
+ * Enqueue a copy from a single-sample R8, RGBA8 or BGRA8 unorm texture with
+ * CopySrc usage after flushing its last draw. The rect uses physical pixels.
+ * A zero future means the request was rejected and no callback will run.
+ * Otherwise dispatch the result via wgpuInstanceProcessEvents or WaitAny.
+ * The callback receives premultiplied pixels, or nullptr on cancellation or
+ * mapping failure. It may run after the Skity context and texture are gone.
+ */
+SKITY_API WGPUFuture
+WebReadPixelsAsync(WGPUDevice device, WGPUTexture texture, const Rect& rect,
+                   std::function<void(std::shared_ptr<Pixmap>)> callback);
+#endif
 
 }  // namespace skity
 

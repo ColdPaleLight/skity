@@ -67,6 +67,9 @@ void HWLayer::Draw(GPURenderPass* render_pass, GPUCommandBuffer* cmd) {
 
   bool force_load = false;
   for (auto pass : draw_passes_) {
+    if (pass->emulated_load_info && resolve_copy_) {
+      OnCopyToDstTexture(cmd, resolve_copy_, {0, 0, width_, height_});
+    }
     auto self_pass = OnBeginRenderPass(cmd, force_load);
 
     self_pass->SetArenaAllocator(arena_allocator_);
@@ -168,14 +171,7 @@ void HWLayer::AddDraw(HWDraw* draw) {
     new_draw_pass->clip_replay_count = state_.GetRecordedClipCount();
     draw_passes_.push_back(new_draw_pass);
     if (GetSampleCount() > 1) {
-      auto load_info = CreateEmulatedLoadInfo();
-      HWDraw* load_draw = load_info.draw;
-      new_draw_pass->emulated_load_info = std::move(load_info);
-      load_draw->SetClipDepth(state_.GetNextDrawDepth());
-      // Emulated load must restore the full layer color contents before clip
-      // replay runs, otherwise clip-outside pixels remain transparent.
-      load_draw->SetScissorBox(Rect::MakeWH(width_, height_));
-      load_draw->SetLayerSpaceBounds(Rect::MakeSize(Vec2{width_, height_}));
+      EmulateLoad();
     }
   }
 
@@ -282,6 +278,25 @@ HWDrawState HWLayer::OnPrepare(HWDrawContext* context) {
 
     if (pass->emulated_load_info) {
       auto resolve_color_texture = GetResolveColorTexture();
+      if (gpu_device_->GetCaps().requires_msaa_resolve_copy) {
+        // Split passes run in order, so one snapshot per layer suffices.
+        if (!resolve_copy_) {
+          GPUTextureDescriptor desc{};
+          desc.width = width_;
+          desc.height = height_;
+          desc.format = GetColorFormat();
+          desc.usage =
+              static_cast<GPUTextureUsageMask>(GPUTextureUsage::kCopyDst) |
+              static_cast<GPUTextureUsageMask>(
+                  GPUTextureUsage::kTextureBinding);
+          desc.storage_mode = GPUTextureStorageMode::kPrivate;
+          resolve_copy_ = gpu_device_->CreateTexture(desc);
+          if (!resolve_copy_) {
+            return HWDrawState::kDrawStateError;
+          }
+        }
+        resolve_color_texture = resolve_copy_;
+      }
       DEBUG_CHECK(resolve_color_texture != nullptr);
       pass->emulated_load_info->resolve_image->SetTexture(
           std::make_shared<InternalTexture>(resolve_color_texture,
@@ -441,7 +456,7 @@ std::shared_ptr<Shader> HWLayer::CreateDrawLayerShader(
                             local_matrix);
 }
 
-EmulatedLoadInfo HWLayer::CreateEmulatedLoadInfo() {
+void HWLayer::EmulateLoad() {
   const auto& bounds = GetBounds();
   Path path;
   path.AddRect(bounds);
@@ -468,10 +483,11 @@ EmulatedLoadInfo HWLayer::CreateEmulatedLoadInfo() {
   draw->SetColorFormat(GetColorFormat());
   draw->SetColorSpace(GetColorSpace());
 
-  EmulatedLoadInfo load_info;
-  load_info.draw = draw;
-  load_info.resolve_image = image;
-  return load_info;
+  draw->SetClipDepth(state_.GetNextDrawDepth());
+  // Restore the full layer before the split pass replays its clips.
+  draw->SetScissorBox(Rect::MakeWH(width_, height_));
+  draw->SetLayerSpaceBounds(Rect::MakeSize(Vec2{width_, height_}));
+  draw_passes_.back()->emulated_load_info = EmulatedLoadInfo{draw, image};
 }
 
 }  // namespace skity

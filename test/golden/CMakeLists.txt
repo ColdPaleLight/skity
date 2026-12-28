@@ -37,6 +37,10 @@ set(SKITY_GOLDEN_TEST_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/common/gl/stroke_depth_gl_test.cc
 )
 
+if(SKITY_DAWN_BACKEND)
+  list(APPEND SKITY_GOLDEN_TEST_SOURCES common/golden_test_env_dawn.cc)
+endif()
+
 # Vulkan backend code
 if (${SKITY_VK_BACKEND})
   list(APPEND SKITY_GOLDEN_TEST_SOURCES

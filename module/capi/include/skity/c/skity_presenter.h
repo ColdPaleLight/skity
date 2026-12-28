@@ -16,9 +16,8 @@ extern "C" {
 
 /**
  * @brief Opaque handle to a skity::GPUPresenter. The presenter acquires
- *        one-shot render surfaces and presents them on screen; today only
- *        the Vulkan backend implements it (selected by the create info's
- *        p_next extension).
+ *        one-shot render surfaces and presents them on screen. Select Vulkan
+ *        or Dawn using the create info's p_next extension.
  */
 SKITY_C_DEFINE_HANDLE(skity_presenter);
 
@@ -41,7 +40,8 @@ typedef struct skity_presenter_create_info {
  *
  * @param context  owning GPU context
  * @param info     base creation descriptor; its p_next extension selects
- *                 the backend (skity_presenter_create_info_vk today)
+ *                 the backend (skity_presenter_create_info_vk or
+ * skity_presenter_create_info_webgpu)
  * @param out_presenter receives the presenter on success
  * @return SKITY_SUCCESS, or a SKITY_ERROR_* code on failure
  */

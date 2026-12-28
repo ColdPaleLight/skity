@@ -13,11 +13,9 @@
 #   under include/skity/hpp/ becomes the C++ surface and skity::capi is an
 #   alias of skity so consumers keep their link lines.
 
-# Vulkan-only wrapper sources depend on the vendored Vulkan headers, so they
-# are only compiled when the Vulkan backend is enabled.
-set(SKITY_CAPI_VULKAN_SOURCES)
-if (${SKITY_VK_BACKEND})
-  list(APPEND SKITY_CAPI_VULKAN_SOURCES
+set(SKITY_CAPI_PRESENTER_SOURCES)
+if (SKITY_VK_BACKEND OR SKITY_DAWN_BACKEND)
+  list(APPEND SKITY_CAPI_PRESENTER_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/presenter_c.cpp
   )
 endif()
@@ -37,7 +35,7 @@ set(SKITY_CAPI_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/common/handle.hpp
   ${CMAKE_CURRENT_LIST_DIR}/src/context_c.cpp
   ${CMAKE_CURRENT_LIST_DIR}/src/surface_c.cpp
-  ${SKITY_CAPI_VULKAN_SOURCES}
+  ${SKITY_CAPI_PRESENTER_SOURCES}
   ${SKITY_CAPI_METAL_SOURCES}
   ${CMAKE_CURRENT_LIST_DIR}/src/canvas_c.cpp
   ${CMAKE_CURRENT_LIST_DIR}/src/paint_c.cpp

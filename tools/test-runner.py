@@ -50,13 +50,15 @@ class TestRunner:
             return
         print(f"{color}{message}{Colors.NC}")
 
-    def run_command(self, cmd: List[str], cwd: Optional[str] = None) -> Tuple[int, str, str]:
+    def run_command(self, cmd: List[str], cwd: Optional[str] = None,
+                    env: Optional[Dict[str, str]] = None) -> Tuple[int, str, str]:
         try:
             if self.verbose:
                 self.print_status(Colors.BLUE, f"Running: {' '.join(cmd)}")
             result = subprocess.run(
                 cmd, 
-                cwd=cwd, 
+                cwd=cwd,
+                env=env,
                 capture_output=True, 
                 text=True,
                 encoding='utf-8',
@@ -95,6 +97,9 @@ class TestRunner:
     def prepare_test_environment(self) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
         env = os.environ.copy()
         env["AGENT_OUT_DIR"] = os.path.abspath(self.golden_failures_dir)
+        if self.backend == "dawn":
+            env["SKITY_REQUIRE_DAWN_DEVICE"] = "1"
+            env["SKITY_EXAMPLE_HIDDEN"] = "1"
 
         vk_test_loader = os.environ.get("SKITY_VK_TEST_USE_SYSTEM_LOADER", "")
         use_vulkan_system_loader = (self.suite != "web-harness" and
@@ -158,8 +163,19 @@ class TestRunner:
             "-DSKITY_GOLDEN_GUI=OFF",
             "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
         ]
-        if not software_golden:
+        if self.backend == "dawn":
+            cmd.extend(["-DSKITY_DAWN_BACKEND=ON", "-DWGX_SPIRV_BACKEND=ON"])
+        elif not software_golden:
             cmd.append("-DSKITY_VK_BACKEND=ON")
+        if self.suite == "dawn-sdk":
+            cmd = ["cmake", "-S", self.repo_root, "-B", self.build_dir,
+                   "-DSKITY_DAWN_BACKEND=ON", "-DSKITY_DAWN_FETCH=ON",
+                   "-DSKITY_UNIFIED_LIB=ON", "-DSKITY_BUILD_INSTALL=ON",
+                   "-DSKITY_GL_BACKEND=OFF", "-DSKITY_MTL_BACKEND=OFF",
+                   "-DSKITY_VK_BACKEND=OFF", "-DSKITY_IO_MODULE=OFF",
+                   "-DSKITY_TEST=OFF", "-DSKITY_EXAMPLE=OFF",
+                   "-DSKITY_CODEC_MODULE=OFF", "-DCMAKE_BUILD_TYPE=Release",
+                   "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"]
         if self.suite == "font-harness":
             cmd = ["cmake", "-S", self.repo_root, "-B", self.build_dir,
                    "-DSKITY_TEST=ON", "-DSKITY_ENABLE_FONT_HARNESS=ON",
@@ -182,9 +198,12 @@ class TestRunner:
             else:
                 cmd.append("-DSKITY_VK_TEST_USE_SYSTEM_LOADER=OFF")
 
+        if self.suite == "hw-bench":
+            cmd.extend(["-DSKITY_TEST_BENCH=ON", "-DSKITY_CODEC_MODULE=ON",
+                        "-DSKITY_IO_MODULE=ON", "-DCMAKE_BUILD_TYPE=Release"])
         if self.suite.startswith("golden"):
             cmd.extend([
-                "-DSKITY_MTL_BACKEND=ON",
+                "-DSKITY_TEST_GOLDEN=ON", "-DSKITY_MTL_BACKEND=ON",
                 "-DSKITY_CODEC_MODULE=ON",
             ])
             if software_golden:
@@ -201,6 +220,10 @@ class TestRunner:
     def build_project(self) -> Tuple[bool, str]:
         self.print_status(Colors.YELLOW, f"🔨 Building project with {self.parallel_jobs} parallel jobs...")
         cmd = ["cmake", "--build", self.build_dir, "--parallel", str(self.parallel_jobs)]
+        if self.suite == "hw-bench":
+            cmd.extend(["--target", "skity_hw_render_bench"])
+        elif self.suite in ("golden-shape", "golden-text"):
+            cmd.extend(["--target", "skity_golden_test_" + self.suite.split("-")[1]])
         if self.suite == "font-harness":
             cmd.extend(["--target", "skity-font"])
         if self.suite == "web-harness":
@@ -212,7 +235,7 @@ class TestRunner:
             self.print_status(Colors.RED, "❌ Build failed!")
             if self.verbose:
                 print(f"STDOUT: {stdout}\nSTDERR: {stderr}")
-            return False, stderr or stdout
+            return False, stdout + stderr
         return True, ""
 
     def _candidate_executable_names(self, target_exe: str) -> List[str]:
@@ -224,6 +247,7 @@ class TestRunner:
         test_paths = [
             os.path.join(self.build_dir, "test", "ut"),
             os.path.join(self.build_dir, "test", "golden"),
+            os.path.join(self.build_dir, "test", "bench"),
             os.path.join(self.build_dir, "test"),
             self.build_dir,
         ]
@@ -284,6 +308,38 @@ class TestRunner:
                     executables.append(vulkan_executable)
         return executables
 
+    def run_hw_bench(self) -> Dict[str, Any]:
+        exe = self._find_named_test_executable("skity_hw_render_bench")
+        if not exe:
+            return self._create_infra_error("missing_executable", "Hardware benchmark not found")
+        label = {"dawn": "Dawn", "metal": "Metal", "gl": "OpenGL"}[self.backend]
+        pattern = self.test_filter or f"^Tiger_1000_{label}_MSAA$"
+        env = os.environ.copy()
+        if self.args.benchmark_precompile:
+            env["SKITY_BENCH_PRECOMPILE"] = "1"
+        code, output, errors = self.run_command([
+            exe, "--benchmark_format=json", "--benchmark_filter=" + pattern,
+            f"--benchmark_min_time={self.args.benchmark_min_time}s",
+        ], env=env)
+        try:
+            data = json.loads(output)
+            results = data["benchmarks"]
+        except (ValueError, KeyError):
+            return self._create_infra_error("benchmark_failed", errors or output)
+        if code or not results or any(row.get("error_occurred") or
+                                      row.get("iterations", 0) <= 0 for row in results):
+            return self._create_infra_error("benchmark_failed", errors + output)
+        if self.backend == "dawn" and not any("_Dawn_" in row["name"] for row in results):
+            return self._create_infra_error("no_dawn_tests", "Filter did not select a Dawn benchmark.")
+        path = os.path.abspath(os.path.join(self.build_dir, "hw_bench.json"))
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        return {
+            "summary": {"total": len(results), "passed": len(results), "failed": 0,
+                        "duration_ms": int((time.time() - self.started) * 1000)},
+            "failures": [], "benchmarks": results, "results_file": path,
+        }
+
     def run_gtest_suite(self) -> Dict[str, Any]:
         test_executables = self.find_test_executables()
         if not test_executables:
@@ -331,7 +387,12 @@ class TestRunner:
 
                 # Parse the JSON if it exists
                 if os.path.exists(gtest_json_path):
-                    reports.append(self._parse_gtest_json(gtest_json_path, result.returncode, result.stdout))
+                    report = self._parse_gtest_json(gtest_json_path, result.returncode, result.stdout)
+                    if result.returncode != 0 and not report["failures"]:
+                        return self._create_infra_error("gtest_failed", result.stdout + result.stderr)
+                    if self.backend == "dawn" and index == 0 and not report["failures"] and not report["summary"]["passed"]:
+                        return self._create_infra_error("no_dawn_tests", "No tests passed on the requested backend.")
+                    reports.append(report)
                 else:
                     return self._create_infra_error("missing_gtest_report", "Tests ran but gtest_report.json was not generated.")
 
@@ -434,11 +495,11 @@ class TestRunner:
                         stage = "Layer 1: Semantic Validation"
                         reason_code = "assert_failed"
                         oracle = "assertion"
-                        backend = "cpu"
-                        
+                        backend = "dawn" if case_name.startswith("Dawn") else "cpu"
+
                         if self.suite.startswith("golden"):
                             stage = "Layer 3: Visual Regression"
-                            reason_code = "pixel_mismatch"
+                            reason_code = "pixel_mismatch" if case_name in golden_metrics else "render_error"
                             oracle = "golden"
                             backend = self.backend
 
@@ -540,6 +601,19 @@ class TestRunner:
                 self.print_agent_report(report)
                 return EXIT_INFRA_ERROR
 
+        if self.backend == "dawn" or self.suite == "dawn-sdk":
+            cache_file = os.path.join(self.build_dir, "CMakeCache.txt")
+            enabled = False
+            if os.path.isfile(cache_file):
+                with open(cache_file, encoding="utf-8") as cache:
+                    enabled = any(re.fullmatch(
+                        r"SKITY_DAWN_BACKEND:[^=]+=(ON|1|YES|TRUE)", line.strip(), re.I)
+                                  for line in cache)
+            if not enabled:
+                self.print_agent_report(self._create_infra_error(
+                    "missing_dawn", "Configure this build with -DSKITY_DAWN_BACKEND=ON"))
+                return EXIT_INFRA_ERROR
+
         if not self.skip_build:
             ok, err = self.build_project()
             if not ok:
@@ -550,6 +624,11 @@ class TestRunner:
         # Dispatch by suite
         if self.suite in ("unit", "golden-shape", "golden-text"):
             report = self.run_gtest_suite()
+        elif self.suite == "dawn-sdk":
+            from dawn_sdk_runner import run_suite
+            report = run_suite(self)
+        elif self.suite == "hw-bench":
+            report = self.run_hw_bench()
         elif self.suite == "font-harness":
             from font_harness_runner import run_suite
             report = run_suite(self, self.args)
@@ -577,11 +656,17 @@ class TestRunner:
 
 def main():
     parser = argparse.ArgumentParser(description='Skity Test Runner with AI Agent feedback loop')
-    parser.add_argument('--suite', default='unit', choices=['unit', 'golden-shape', 'golden-text', 'font-harness', 'web-harness'], help='Test suite to run')
+    parser.add_argument('--suite', default='unit', choices=['unit', 'golden-shape', 'golden-text', 'hw-bench', 'dawn-sdk', 'font-harness', 'web-harness'], help='Test suite to run')
     parser.add_argument('--build-dir', default='build', help='Build directory (default: build)')
     parser.add_argument('--backend', default='metal',
-                        choices=['metal', 'gl', 'vulkan', 'software'],
-                        help='Golden test backend to run (default: metal)')
+                        choices=['metal', 'dawn', 'gl', 'vulkan', 'software'],
+                        help='Backend for golden tests and default hardware benchmark filter')
+    parser.add_argument('--dawn-simulator', metavar='UDID',
+                        help='Run the installed iOS SDK consumer on a booted simulator')
+    parser.add_argument('--benchmark-precompile', action='store_true',
+                        help='Precompile default graphics pipelines before the first frame')
+    parser.add_argument('--benchmark-min-time', type=float, default=0.25,
+                        help='Minimum duration per hardware benchmark in seconds')
     parser.add_argument('--filter', default='', help='Run only tests matching pattern (e.g. for gtest)')
     parser.add_argument('--parallel', type=int, default=multiprocessing.cpu_count(), help='Number of parallel build jobs')
     parser.add_argument('--verbose', action='store_true', help='Verbose output')
@@ -596,6 +681,11 @@ def main():
     from web_harness_runner import add_arguments as add_web_arguments
     add_web_arguments(parser)
     args = parser.parse_args()
+    if args.dawn_simulator and args.suite != "dawn-sdk":
+        parser.error("--dawn-simulator requires --suite=dawn-sdk")
+    if args.suite == "hw-bench" and (args.backend not in ("metal", "dawn", "gl")
+                                      or args.benchmark_min_time <= 0):
+        parser.error("hw-bench needs metal, dawn or gl and a positive duration")
     if args.parallel <= 0:
         print("Error: --parallel must be > 0", file=sys.stderr)
         return EXIT_USAGE_ERROR

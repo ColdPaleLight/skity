@@ -19,6 +19,17 @@ class GPUContextImplWEB : public GPUContextImpl {
   std::unique_ptr<GPUSurface> CreateSurface(
       GPUSurfaceDescriptor* desc) override;
 
+#ifdef SKITY_DAWN
+  std::shared_ptr<Texture> CreateTexture(TextureFormat format, uint32_t width,
+                                         uint32_t height,
+                                         AlphaType alpha_type) override;
+  std::shared_ptr<Texture> CreateTextureWithDesc(
+      const TextureDescriptor* desc) override;
+
+  std::unique_ptr<GPUPresenter> CreatePresenter(
+      GPUPresenterDescriptor* desc) override;
+#endif
+
  protected:
   std::unique_ptr<GPUDevice> CreateGPUDevice() override;
 

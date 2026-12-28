@@ -42,9 +42,10 @@ WGPUBufferUsage ConvertGPUBufferUsageMask(GPUBufferUsageMask usage) {
 
 GPUBufferWEB::GPUBufferWEB(const GPUBufferDescriptor& desc) : GPUBuffer(desc) {}
 
+// The encoder may reference this buffer until submission. Releasing the handle
+// lets WebGPU retire storage when all encoded uses have finished.
 GPUBufferWEB::~GPUBufferWEB() {
   if (buffer_) {
-    wgpuBufferDestroy(buffer_);
     wgpuBufferRelease(buffer_);
   }
 }
@@ -55,7 +56,6 @@ void GPUBufferWEB::ResizeIfNeeded(WGPUDevice device, size_t size) {
   }
 
   if (buffer_ != nullptr) {
-    wgpuBufferDestroy(buffer_);
     wgpuBufferRelease(buffer_);
     buffer_ = nullptr;
   }

@@ -4,18 +4,25 @@
 
 #include "src/render/hw/web/web_root_layer.hpp"
 
+#include "src/gpu/gpu_context_impl.hpp"
+#include "src/gpu/web/gpu_command_buffer_web.hpp"
+#include "src/gpu/web/gpu_device_web.hpp"
 #include "src/gpu/web/gpu_texture_web.hpp"
 #include "src/render/hw/hw_render_pass_builder.hpp"
 
 namespace skity {
 
-WebRootLayer::WebRootLayer(uint32_t width, uint32_t height, const Rect &bounds,
-                           GPUTextureFormat format, WGPUTexture texture)
-    : HWRootLayer(width, height, bounds, format), texture_(texture) {}
+WebRootLayer::WebRootLayer(uint32_t width, uint32_t height, const Rect& bounds,
+                           GPUTextureFormat format, WGPUTexture texture,
+                           WGPUTexture output)
+    : HWRootLayer(width, height, bounds, format),
+      texture_(texture),
+      output_(output) {}
 
 WebRootLayer::~WebRootLayer() = default;
 
 HWDrawState WebRootLayer::OnPrepare(HWDrawContext *context) {
+  context_ = context->gpuContext;
   PrepareAttachments(context);
 
   auto ret = HWRootLayer::OnPrepare(context);
@@ -23,6 +30,17 @@ HWDrawState WebRootLayer::OnPrepare(HWDrawContext *context) {
   PrepareRenderPassDesc(context);
 
   return ret;
+}
+
+void WebRootLayer::OnPostDraw(GPURenderPass*, GPUCommandBuffer* cmd) {
+  if (output_) {
+    auto* device = static_cast<GPUDeviceWEB*>(context_->GetGPUDevice());
+    auto* buffer = static_cast<GPUCommandBufferWEB*>(cmd);
+    if (buffer->IsRecording() &&
+        !device->BlitTexture(buffer->GetEncoder(), texture_, 0, output_, 0)) {
+      buffer->Abort();
+    }
+  }
 }
 
 void WebRootLayer::PrepareAttachments(HWDrawContext *context) {
@@ -45,14 +63,15 @@ void WebRootLayer::PrepareRenderPassDesc(HWDrawContext *context) {
 
   builder.SetSampleCount(GetSampleCount())
       .SetDrawState(GetLayerDrawState())
-      .SetLoadOp(NeedClearSurface() ? GPULoadOp::kClear : GPULoadOp::kLoad)
+      .SetLoadOp(NeedClearSurface() ? GPULoadOp::kClear : GPULoadOp::kLoad,
+                 GetClearColor())
       .SetStoreOp(GPUStoreOp::kStore)
       .Build(render_pass_desc_);
 }
 
 std::shared_ptr<GPURenderPass> WebRootLayer::OnBeginRenderPass(
     GPUCommandBuffer *cmd, bool force_load) {
-  if (force_load) {
+  if (force_load && GetSampleCount() == 1) {
     render_pass_desc_.color_attachment.load_op = GPULoadOp::kLoad;
   }
   return cmd->BeginRenderPass(render_pass_desc_);

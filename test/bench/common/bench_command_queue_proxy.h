@@ -12,6 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property(nonatomic, strong, readonly) id<MTLCommandQueue> realQueue;
 
+@property(nonatomic, readonly) BOOL failed;
+
 - (BOOL)waitTillFinished;
 
 @end

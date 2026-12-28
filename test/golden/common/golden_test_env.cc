@@ -87,6 +87,9 @@ class GoldenTestEnvSoftware final : public GoldenTestEnv {
 
 GoldenTestEnv* CreateGoldenTestEnvMTL();
 GoldenTestEnv* CreateGoldenTestEnvGL();
+#ifdef SKITY_DAWN
+GoldenTestEnv* CreateGoldenTestEnvDawn();
+#endif
 
 #ifdef SKITY_GOLDEN_VK
 GoldenTestEnv* CreateGoldenTestEnvVK();
@@ -106,6 +109,11 @@ GoldenTestEnv* GoldenTestEnv::CreateInstance(Backend backend) {
       break;
     case Backend::kMetal:
       g_golden_test_env = CreateGoldenTestEnvMTL();
+      break;
+    case Backend::kDawn:
+#ifdef SKITY_DAWN
+      g_golden_test_env = CreateGoldenTestEnvDawn();
+#endif
       break;
     case Backend::kSoftware:
 #ifdef SKITY_CPU

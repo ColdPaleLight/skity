@@ -14,6 +14,12 @@
 #include "handle.hpp"
 #include "surface_pnext.hpp"
 
+#if defined(SKITY_DAWN)
+#include <skity/c/skity_webgpu.h>
+
+#include <skity/gpu/gpu_context_web.hpp>
+#endif
+
 #if defined(SKITY_OPENGL)
 #include <skity/gpu/gpu_context_gl.hpp>
 #endif
@@ -57,6 +63,7 @@ const void* FindBackendNode(const void* p_next,
     auto type = skity::capi::SurfaceChainNodeType(node);
     if (type == SKITY_STRUCTURE_TYPE_SURFACE_CREATE_INFO_GL ||
         type == SKITY_STRUCTURE_TYPE_SURFACE_CREATE_INFO_VK ||
+        type == SKITY_STRUCTURE_TYPE_SURFACE_CREATE_INFO_WEBGPU ||
         type == SKITY_STRUCTURE_TYPE_SURFACE_CREATE_INFO_MTL) {
       *out_type = type;
       return node;
@@ -167,6 +174,31 @@ skity_result skity_surface_create(skity_context context,
       SKITY_STRUCTURE_TYPE_SURFACE_CREATE_INFO;
   const void* backend_node = FindBackendNode(info->p_next, &structure_type);
 
+#if defined(SKITY_DAWN)
+  if (structure_type == SKITY_STRUCTURE_TYPE_SURFACE_CREATE_INFO_WEBGPU) {
+    const auto* web =
+        static_cast<const skity_surface_create_info_webgpu*>(backend_node);
+    if (!web->texture ||
+        context_impl->GetBackendType() != skity::GPUBackendType::kWebGPU) {
+      return SKITY_ERROR_INVALID_ARGUMENT;
+    }
+    skity::GPUSurfaceDescriptorWEB desc{};
+    desc.backend = skity::GPUBackendType::kWebGPU;
+    desc.width = info->width;
+    desc.height = info->height;
+    desc.sample_count = info->sample_count ? info->sample_count : 1;
+    desc.content_scale = info->content_scale != 0.f ? info->content_scale : 1.f;
+    desc.texture = web->texture;
+    ApplyRenderOptions(desc, info->p_next);
+    auto status =
+        CreateSurfaceHandle(context_impl->CreateSurface(&desc), out_surface);
+    if (status == SKITY_SUCCESS) {
+      (*out_surface)->webgpu_width = wgpuTextureGetWidth(web->texture);
+      (*out_surface)->webgpu_height = wgpuTextureGetHeight(web->texture);
+    }
+    return status;
+  }
+#endif
 #if defined(SKITY_OPENGL)
   if (structure_type == SKITY_STRUCTURE_TYPE_SURFACE_CREATE_INFO_GL) {
     return CreateSurfaceGL(
@@ -192,6 +224,30 @@ skity_result skity_surface_create(skity_context context,
 #endif
   return SKITY_ERROR_INVALID_ARGUMENT;
 }
+
+#if defined(SKITY_DAWN)
+WGPUFuture skity_webgpu_read_pixels_async(WGPUDevice device,
+                                          WGPUTexture texture,
+                                          const skity_rect* rect,
+                                          skity_webgpu_read_callback callback,
+                                          void* userdata) {
+  if (!texture || !callback) {
+    return {};
+  }
+  auto region = rect ? *reinterpret_cast<const skity::Rect*>(rect)
+                     : skity::Rect::MakeWH(wgpuTextureGetWidth(texture),
+                                           wgpuTextureGetHeight(texture));
+  return skity::WebReadPixelsAsync(
+      device, texture, region,
+      [callback, userdata](std::shared_ptr<skity::Pixmap> pixels) {
+        auto result = pixels ? skity::capi::alloc_handle<skity_pixmap_s>(
+                                   SKITY_OBJECT_TYPE_PIXMAP,
+                                   SKITY_HANDLE_OWNING, std::move(pixels))
+                             : nullptr;
+        callback(result, userdata);
+      });
+}
+#endif
 
 void skity_surface_destroy(skity_surface surface) {
   skity::capi::destroy_handle<skity_surface_s>(surface,
@@ -231,6 +287,10 @@ skity_pixmap skity_surface_read_pixels(skity_surface surface,
   skity::Rect region;
   if (rect != nullptr) {
     region = *reinterpret_cast<const skity::Rect*>(rect);
+#ifdef SKITY_DAWN
+  } else if (surface->webgpu_width && surface->webgpu_height) {
+    region = skity::Rect::MakeWH(surface->webgpu_width, surface->webgpu_height);
+#endif
   } else {
     region = skity::Rect::MakeXYWH(
         0.f, 0.f, static_cast<float>(surface_impl->GetWidth()),

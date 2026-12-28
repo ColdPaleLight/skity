@@ -538,12 +538,13 @@ struct MatrixFilterInfo
 
 @group(1) @binding(1) var<uniform> uMatrixFilterInfo : MatrixFilterInfo;
 fn filter_color(input_color: vec4<f32>) -> vec4<f32>{
+  var unpremul: vec4<f32> = input_color;
   if input_color.a > 0.0 {
     var temp: vec3<f32> = input_color.rgb / input_color.a;
-    input_color = vec4<f32>(temp, input_color.a);
+    unpremul = vec4<f32>(temp, input_color.a);
   }
 
-  var color: vec4<f32> = uMatrixFilterInfo.matrix_mul * input_color + uMatrixFilterInfo.matrix_add;
+  var color: vec4<f32> = uMatrixFilterInfo.matrix_mul * unpremul + uMatrixFilterInfo.matrix_add;
   return vec4<f32>(color.rgb * color.a, color.a);
 }
 

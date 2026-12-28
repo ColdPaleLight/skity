@@ -33,7 +33,15 @@ target_sources(skity_hw_render_bench PRIVATE
     common/bench_target.hpp
     common/bench_context.cc
     common/bench_context.hpp
+    common/bench_gpu_time_tracer.hpp
+    common/bench_gpu_time_tracer.cc
 )
+
+if(SKITY_DAWN_BACKEND)
+  target_sources(skity_hw_render_bench PRIVATE common/bench_context_dawn.cc case/draw_content.hpp)
+  target_compile_definitions(skity_hw_render_bench PRIVATE
+    SKITY_BENCH_FONT="${CMAKE_SOURCE_DIR}/test/fonts/resources/Roboto-Regular.ttf")
+endif()
 
 target_compile_options(skity_hw_render_bench PRIVATE "-fobjc-arc")
 
@@ -46,8 +54,6 @@ if (${SKITY_MTL_BACKEND})
     common/bench_context_mtl.mm
     common/bench_command_queue_proxy.h
     common/bench_command_queue_proxy.mm
-    common/bench_gpu_time_tracer.hpp
-    common/bench_gpu_time_tracer.cc
   )
   target_link_libraries(skity_hw_render_bench PRIVATE "-framework Metal")
 endif()

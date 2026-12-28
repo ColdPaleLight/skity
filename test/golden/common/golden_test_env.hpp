@@ -23,6 +23,7 @@ enum class Backend {
   kGL,
   kVulkan,
   kMetal,
+  kDawn,
   kSoftware,
 };
 

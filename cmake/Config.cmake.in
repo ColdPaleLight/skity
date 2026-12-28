@@ -1,5 +1,18 @@
 @PACKAGE_INIT@
 
+if(@SKITY_DAWN_BACKEND@ AND NOT @SKITY_BUNDLED_DAWN_RUNTIME@ AND NOT @SKITY_PRIVATE_DAWN_RUNTIME@)
+    include(CMakeFindDependencyMacro)
+    find_dependency(Threads)
+    if(NOT TARGET dawn::webgpu_dawn)
+        if(SKITY_DAWN_FETCH)
+            include("${CMAKE_CURRENT_LIST_DIR}/SkityDawn.cmake")
+            skity_fetch_dawn()
+        else()
+            find_dependency(Dawn CONFIG)
+        endif()
+    endif()
+endif()
+
 include("${CMAKE_CURRENT_LIST_DIR}/skityTargets.cmake")
 
 if (EXISTS "${CMAKE_CURRENT_LIST_DIR}/skityCodecTargets.cmake")

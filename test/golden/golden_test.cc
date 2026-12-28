@@ -121,6 +121,8 @@ int main(int argc, char* argv[]) {
       backend = Backend::kVulkan;
     } else if (strcmp(name, "metal") == 0) {
       backend = Backend::kMetal;
+    } else if (strcmp(name, "dawn") == 0) {
+      backend = Backend::kDawn;
     } else if (strcmp(name, "software") == 0) {
       backend = Backend::kSoftware;
     }

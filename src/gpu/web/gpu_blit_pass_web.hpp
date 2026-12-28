@@ -17,8 +17,8 @@ class GPUCommandBufferWEB;
 
 class GPUBlitPassWEB : public GPUBlitPass {
  public:
-  GPUBlitPassWEB(WGPUDevice device, WGPUCommandEncoder encoder,
-                 GPUCommandBufferWEB* command_buffer);
+  GPUBlitPassWEB(WGPUDevice device,
+                 std::shared_ptr<GPUCommandBufferWEB> command);
 
   ~GPUBlitPassWEB() override;
 
@@ -30,14 +30,16 @@ class GPUBlitPassWEB : public GPUBlitPass {
 
   void GenerateMipmaps(const std::shared_ptr<GPUTexture>& texture) override;
 
+  void CopyTextureToTexture(std::shared_ptr<GPUTexture> src,
+                            std::shared_ptr<GPUTexture> dst,
+                            const TextureCopyRegion& region) override;
+
   void End() override;
 
  private:
   WGPUDevice device_;
   WGPUQueue queue_;
-  WGPUCommandEncoder encoder_;
-
-  GPUCommandBufferWEB* command_buffer_;
+  std::shared_ptr<GPUCommandBufferWEB> command_;
 };
 
 }  // namespace skity

@@ -175,6 +175,55 @@ if(${SKITY_GL_BACKEND})
   target_compile_definitions(skity PUBLIC -DSKITY_OPENGL)
 endif()
 
+set(SKITY_BUNDLED_DAWN_RUNTIME OFF)
+set(SKITY_PRIVATE_DAWN_RUNTIME OFF)
+if(SKITY_DAWN_BACKEND)
+  find_package(Threads REQUIRED)
+  if(NOT TARGET dawn::webgpu_dawn)
+    if(SKITY_DAWN_FETCH)
+      include(cmake/SkityDawn.cmake)
+      skity_fetch_dawn()
+      if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        # The XCFramework marks its WebGPU entry points private external.
+        if(SKITY_UNIFIED_LIB)
+          set(SKITY_PRIVATE_DAWN_RUNTIME ON)
+        endif()
+      elseif(APPLE OR ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set(SKITY_BUNDLED_DAWN_RUNTIME ON)
+      endif()
+    else()
+      find_package(Dawn CONFIG REQUIRED)
+    endif()
+  endif()
+  target_compile_definitions(skity PUBLIC SKITY_DAWN=1)
+  if(SKITY_PRIVATE_DAWN_RUNTIME)
+    target_link_libraries(skity PRIVATE dawn::webgpu_dawn)
+    target_compile_definitions(skity INTERFACE SKITY_DAWN_PRIVATE_RUNTIME=1)
+    target_include_directories(skity PUBLIC $<BUILD_INTERFACE:${SKITY_DAWN_HEADERS}>)
+  elseif(SKITY_BUNDLED_DAWN_RUNTIME)
+    # Pinned releases ship a static archive. Expose one shared WebGPU C ABI
+    # to the host and Skity so a device never crosses two copies of Dawn.
+    add_library(skity_dawn SHARED src/gpu/web/dawn_runtime.cc)
+    target_link_libraries(skity_dawn PRIVATE dawn::webgpu_dawn)
+    target_include_directories(skity_dawn PUBLIC
+      $<BUILD_INTERFACE:${SKITY_DAWN_HEADERS}>
+      $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+    if(APPLE)
+      target_link_options(skity_dawn PRIVATE "-Wl,-exported_symbol,_wgpu*")
+    else()
+      set(dawn_exports "${CMAKE_CURRENT_BINARY_DIR}/skity_dawn.map")
+      file(WRITE "${dawn_exports}" "{ global: wgpu*; local: *; };\n")
+      target_link_options(skity_dawn PRIVATE "-Wl,--version-script=${dawn_exports}")
+      if(NOT ANDROID)
+        set_property(TARGET skity APPEND PROPERTY INSTALL_RPATH "$ORIGIN")
+      endif()
+    endif()
+    target_link_libraries(skity PUBLIC skity_dawn)
+  else()
+    target_link_libraries(skity PUBLIC dawn::webgpu_dawn)
+  endif()
+endif()
+
 if(${SKITY_MTL_BACKEND})
   target_compile_definitions(skity PRIVATE -DSKITY_METAL)
 endif()
@@ -356,6 +405,20 @@ if(${SKITY_BUILD_INSTALL})
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
   )
+
+  if(SKITY_BUNDLED_DAWN_RUNTIME)
+    install(TARGETS skity_dawn EXPORT skity-targets
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+  endif()
+  if(SKITY_BUNDLED_DAWN_RUNTIME OR SKITY_PRIVATE_DAWN_RUNTIME)
+    install(FILES "${SKITY_DAWN_HEADERS}/webgpu/webgpu.h"
+            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/webgpu)
+    install(FILES "${SKITY_DAWN_HEADERS}/dawn/webgpu.h"
+                  "${SKITY_DAWN_HEADERS}/dawn/dawn_version.h"
+            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/dawn)
+  elseif(SKITY_DAWN_BACKEND)
+    install(FILES cmake/SkityDawn.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/skity)
+  endif()
 
   # install config file
   install(

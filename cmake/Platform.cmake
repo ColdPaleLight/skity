@@ -68,7 +68,9 @@ elseif(ANDROID)
   # TODO support android build
   message("build for Android")
   # xml parser
-  target_link_libraries(skity PUBLIC pugixml::pugixml)
+  # The parser is already linked privately in ThirdPartyDep.cmake. Do not
+  # export an unavailable build-tree target to installed Android consumers.
+  target_link_libraries(skity PUBLIC $<BUILD_INTERFACE:pugixml::pugixml>)
   if (${SKITY_USE_ASAN})
     message("build with asan")
     target_compile_options(skity PRIVATE -fsanitize=address -fno-omit-frame-pointer)

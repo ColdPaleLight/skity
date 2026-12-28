@@ -4,6 +4,9 @@
 
 #include <benchmark/benchmark.h>
 
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -11,6 +14,7 @@
 #include <numeric>
 #include <skity/gpu/gpu_backend_type.hpp>
 #include <skity/graphic/paint.hpp>
+#include <skity/render/precompile_context.hpp>
 #include <skity/skity.hpp>
 #include <sstream>
 #include <vector>
@@ -139,12 +143,14 @@ static void StopPerfettoSession(perfetto::TracingSession* session,
 
 #include "test/bench/case/draw_canvasmark.hpp"
 #include "test/bench/case/draw_circle.hpp"
+#ifdef SKITY_DAWN
+#include "test/bench/case/draw_content.hpp"
+#endif
 #include "test/bench/case/draw_skp.hpp"
 #include "test/bench/common/bench_context.hpp"
 #include "test/bench/common/bench_gpu_time_tracer.hpp"
 #include "test/bench/common/bench_target.hpp"
 
-#define SKITY_BENCH_ALL_GPU_TYPES 1
 #define SKITY_BENCH_ALL_AA_TYPES 1
 #define SKITY_BENCH_WRITE_PNG 0
 
@@ -159,6 +165,8 @@ skity::GPUBackendType GetGPUBackendType(uint32_t index) {
       return skity::GPUBackendType::kMetal;
     case 1:
       return skity::GPUBackendType::kOpenGL;
+    case 2:
+      return skity::GPUBackendType::kWebGPU;
     default:
       abort();
   }
@@ -189,6 +197,9 @@ std::string GetLabel(skity::GPUBackendType backend_type,
     case skity::GPUBackendType::kOpenGL:
       ss << "OpenGL";
       break;
+    case skity::GPUBackendType::kWebGPU:
+      ss << "Dawn";
+      break;
     default:
       abort();
   }
@@ -215,22 +226,17 @@ std::string GetLabel(skity::GPUBackendType backend_type,
 }
 
 std::vector<int64_t> GetGPUBackendTypes() {
-#if SKITY_BENCH_ALL_GPU_TYPES
   return {
-      0,  // Metal
-      1,  // OpenGL
-  };
-#else
 #ifdef SKITY_BENCH_MTL_BACKEND
-  return {
       0,  // Metal
-  };
-#elif SKITY_BENCH_GL_BACKEND
-  return {
+#endif
+#ifdef SKITY_BENCH_GL_BACKEND
       1,  // OpenGL
+#endif
+#ifdef SKITY_DAWN
+      2,  // Dawn
+#endif
   };
-#endif
-#endif
 }
 
 std::vector<int64_t> GetAATypes() {
@@ -291,7 +297,11 @@ static void RunBenchmark(benchmark::State& state,
                          skity::BenchTarget::AAType aa,
                          BenchmarkProvider provider) {
   state.SetLabel(GetLabel(backend_type, aa));
+  using Clock = std::chrono::steady_clock;
+  using Milliseconds = std::chrono::duration<double, std::milli>;
+  const auto start_context = Clock::now();
   auto context = skity::BenchContext::Create(backend_type);
+  const double context_ms = Milliseconds(Clock::now() - start_context).count();
   if (!context) {
     state.SkipWithError("Create BenchContext failed");
     return;
@@ -302,11 +312,32 @@ static void RunBenchmark(benchmark::State& state,
     context->GetGPUContext()->SetEnableCoverageAA(true);
   }
   auto benchmark = provider();
+  if (!benchmark) {
+    state.SkipWithError("Benchmark input unavailable");
+    return;
+  }
   skity::BenchTarget::Options options;
   options.width = benchmark->GetSize().width;
   options.height = benchmark->GetSize().height;
   options.aa = aa;
   auto target = context->CreateTarget(options);
+  if (!target) {
+    state.SkipWithError("Create BenchTarget failed");
+    return;
+  }
+  if (std::getenv("SKITY_BENCH_PRECOMPILE")) {
+    const auto start = Clock::now();
+    auto color = backend_type == skity::GPUBackendType::kMetal
+                     ? skity::PrecompileColorType::kBGRA
+                     : skity::PrecompileColorType::kRGBA;
+    auto precompile = context->GetGPUContext()->CreatePrecompileContext(
+        color, aa == skity::BenchTarget::kMSAA);
+    precompile->PrecompileDefaultShaders();
+    state.counters["precompile_ms"] =
+        Milliseconds(Clock::now() - start).count();
+  }
+  std::vector<double> frames;
+  double frame_ms = 0;
 
 #ifdef SKITY_BENCH_ENABLE_PERFETTO
   // Trace the entire benchmark session
@@ -332,7 +363,14 @@ static void RunBenchmark(benchmark::State& state,
     skity::BenchGPUTimeTracer::Instance().StartFrame();
     state.ResumeTiming();
 
+    const auto start = std::chrono::steady_clock::now();
     auto canvas = target->LockCanvas();
+    if (!canvas) {
+      skity::BenchGPUTimeTracer::Instance().EndFrame();
+      skity::BenchGPUTimeTracer::Instance().StopTracing();
+      state.SkipWithError("Failed to acquire benchmark canvas");
+      return;
+    }
     {
       SKITY_TRACE_EVENT("Benchmark_Draw");
       benchmark->Draw(canvas, 0);
@@ -346,7 +384,26 @@ static void RunBenchmark(benchmark::State& state,
     skity::BenchGPUTimeTracer::Instance().EndFrame();
     skity::BenchGPUTimeTracer::Instance().StopTracing();
     context->WaitTillFinished();
+    const double elapsed = Milliseconds(Clock::now() - start).count();
+    frame_ms += elapsed;
+    frames.push_back(elapsed);
     state.ResumeTiming();
+    if (!context->IsHealthy()) {
+      state.SkipWithError("GPU submission failed or timed out");
+      return;
+    }
+  }
+  if (!frames.empty()) {
+    state.counters["context_ms"] = context_ms;
+    state.counters["first_frame_ms"] = frames.front();
+    state.counters["frame_ms"] = frame_ms / frames.size();
+    if (frames.size() > 1) {
+      std::sort(frames.begin() + 1, frames.end());
+      for (size_t p : {50u, 95u, 99u}) {
+        state.counters["frame_p" + std::to_string(p) + "_ms"] =
+            frames[1 + (frames.size() - 1) * p / 100];
+      }
+    }
   }
 
 #if SKITY_BENCH_WRITE_PNG
@@ -542,7 +599,31 @@ static void RegisterCanvasMarkBenchmarks() {
   }
 }
 
+#ifdef SKITY_DAWN
+static void RegisterContentBenchmarks() {
+  using Content = skity::ContentBenchmark;
+  for (auto scene : {Content::Scene::kGlyphs, Content::Scene::kImages,
+                     Content::Scene::kLayers}) {
+    for (auto backend : GetGPUBackendTypes()) {
+      for (auto mode : GetAATypes()) {
+        auto type = GetGPUBackendType(backend);
+        auto aa = GetAAType(mode);
+        auto name = Content(scene).GetName() + "_" + GetLabel(type, aa);
+        benchmark::RegisterBenchmark(
+            name.c_str(), [scene, type, aa](benchmark::State& state) {
+              RunBenchmark(state, type, aa,
+                           [scene]() { return Content::Make(scene); });
+            });
+      }
+    }
+  }
+}
+#endif
+
 static void RegisterAllBenchmarks() {
+#ifdef SKITY_DAWN
+  RegisterContentBenchmarks();
+#endif
   RegisterCanvasMarkBenchmarks();
   RegisterTigerSKPBenchmark();
   RegisterGUIBenchmark();
